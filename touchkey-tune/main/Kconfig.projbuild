@@ -1,0 +1,91 @@
+menu "Touch Button Example Configuration"
+
+    config TOUCH_BUTTON_CHANNEL
+        int "Touch channel ID (1..14, GPIOx -> channel x on ESP32-S3)"
+        range 1 14
+        default 6
+        help
+            Touch channel ID. On ESP32-S3, GPIOx corresponds to touch channel x.
+            On this board the TouchKey pad (U9 -> R25 510R) is on GPIO6 -> CH6.
+            Note: GPIO4 is NOT a touch pad on this board; it is BAT_ADC
+            (battery voltage sense, not used by this project).
+
+    config TOUCH_BUTTON_THRESHOLD
+        int "Touch activation threshold (normalized counts)"
+        range 1 10000
+        default 80
+        help
+            Absolute normalized-count threshold. At startup the lowlevel driver
+            aligns the reference to ~5000 counts; 1.5% of that is ~70-80.
+            Raise it if the long Dupont wire causes false triggers, or lower it
+            if touch is not detected reliably. Can also be tuned live via serial
+            terminal ("threshold <val>") or tools/touch_tuner.py.
+
+    config TOUCH_BUTTON_SHORT_PRESS_MS
+        int "Short press confirm window after release (ms)"
+        range 50 800
+        default 200
+        help
+            Time after release before reporting a short press (also the double-
+            click window). Any press released before long_press_time is treated
+            as a short press.
+
+    config TOUCH_BUTTON_LONG_PRESS_MS
+        int "Long press trigger time (ms)"
+        range 500 5000
+        default 1000
+        help
+            Holding the electrode for this duration fires Long Press Start once.
+
+endmenu
+
+menu "Wi-Fi Impact Test"
+
+    config TOUCH_WIFI_SSID
+        string "Wi-Fi SSID for STA test (empty = idle/scan only)"
+        default ""
+
+    config TOUCH_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config TOUCH_WIFI_AUTO_ON
+        bool "Turn Wi-Fi on automatically at boot"
+        default n
+        help
+            When disabled (default) Wi-Fi is off after boot so a clean touch
+            baseline can be captured; use the console command "wifi on" to
+            enable it at runtime without rebooting or recalibrating.
+
+    choice TOUCH_WIFI_DEFAULT_LOAD
+        prompt "Default RF load when Wi-Fi is turned on"
+        default TOUCH_WIFI_DEFAULT_LOAD_NONE
+        help
+            RF load generates continuous radio activity to stress the effect
+            on the touch sensor: "scan" runs periodic active scans, "udp"
+            sends periodic UDP broadcast packets (needs STA connected).
+
+        config TOUCH_WIFI_DEFAULT_LOAD_NONE
+            bool "None (Wi-Fi idle/connected only)"
+        config TOUCH_WIFI_DEFAULT_LOAD_SCAN
+            bool "Continuous active scan"
+        config TOUCH_WIFI_DEFAULT_LOAD_UDP
+            bool "UDP broadcast TX"
+    endchoice
+
+    config TOUCH_WIFI_SCAN_PERIOD_MS
+        int "Scan load period (ms)"
+        range 50 5000
+        default 300
+
+    config TOUCH_WIFI_UDP_PERIOD_MS
+        int "UDP load period (ms)"
+        range 5 2000
+        default 20
+
+    config TOUCH_WIFI_UDP_PORT
+        int "UDP broadcast destination port"
+        default 9999
+
+endmenu
+

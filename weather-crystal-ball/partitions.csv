@@ -1,0 +1,11 @@
+# ESP32-S3 8 MB flash layout:
+#   - 4 MB factory app (Wi-Fi + TLS + rig scene + snowglobe code)
+#   - ~3.94 MB littlefs data partition: standee model assets (.sst), text /
+#     timed-text resource JSON files and web-managed files (mounted at
+#     /littlefs). The image is generated from ./data at build time and
+#     flashed together with the app.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x400000
+littlefs, data, littlefs, 0x410000, 0x3F0000

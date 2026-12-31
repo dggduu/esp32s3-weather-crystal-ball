@@ -1,0 +1,106 @@
+# ShapoGFX
+
+<p align="center">
+  <img src="docs/image/cover.gif" width="100%" height="auto">
+</p>
+
+[English](README.md) | 日本語
+
+ShapoGFX は、組込みシステム向けの 2D/3D グラフィックスライブラリです。
+
+アルファブレンディングやアフィン変換をサポートする 2D 描画 API と、
+テクスチャマッピングやカスタムシェーダーをサポートするスキャンライン方式の 3D 描画 API を備えます。
+
+ライブラリ自身はメモリを動的確保せず、初期化時に利用者から渡されたアリーナを使うため、
+メモリの少ない組み込み環境で安定的に動作させることができます。
+
+## 特長
+
+### ピクセルフォーマット
+
+- GRAY1
+- RGB444
+- ARGB4444
+- RGB565_SWAPPED (一般的な 16 ビットディスプレイインタフェース向け)
+- RGB565 (オプトイン)
+
+使用しないフォーマットはコンパイル対象から外せます。
+
+### 2D グラフィックス
+
+- 図形、直線、ポリゴン、画像の描画
+- DragonBones または SVG から変換された 2D リグアニメーション
+- GFXfont と LVGL フォントによるテキスト描画
+- アルファブレンディング、加算ブレンディング、キーカラー透過
+- アフィン変換 (回転、拡大縮小、平行移動)
+
+### 3D グラフィックス
+
+- Z オーダー法 + スキャンライン法によるソフトウェアレンダラ
+- 大きなバッファを使わず、ラスタライズと DMA 転送のパイプライン実行を可能にする「ストリーム描画」
+- フラットシェーディングとグーローシェーディング
+- パースペクティブコレクトなテクスチャマッピング
+- 環境マッピング (正距円筒図法。[1.31 以前のマップとは互換性がありません](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
+- アルファブレンディング、加算ブレンディング、キーカラー透過
+- アプリケーション定義のシェーダーをレンダリングプロセスに差し込むことができる「カスタムシェーダー」
+- フォグ、被写界深度などの後処理に使えるピクセルごとの深度出力、光源から描くシャドウマップ用の深度マップ（オプション）
+- アニメーション用のビジターフックを持つ静的シーングラフ
+- glTF モデルから変換されたモデルとスケルタルアニメーション (ボーンアニメーション) の描画
+
+### ツール群
+
+- `img2cpp`: 画像を C++ のヘッダに変換
+- `font2cpp`: TrueType フォントを C++ のヘッダに変換
+- `gltf2cpp`: glTF 2.0 モデル (スキンとアニメーションを含む) を C++ のヘッダに変換
+- `dbones2cpp`: DragonBones アーマチュアを C++ のヘッダに変換
+- `envmap2equirect`: 1.31 以前の環境マップの画像を現在の投影に変換
+- `svg2cpp`: SVG のピクチャと SMIL アニメーションを C++ のヘッダに変換
+
+## ライブデモ
+
+ブラウザ上で動作するライブデモです。
+
+[![Graphics2D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo2d.png)](https://shapoco.github.io/sgfx-examples/demo2d/)
+[![2D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demorig.png)](https://shapoco.github.io/sgfx-examples/demorig/)
+[![Graphics3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-demo3d.png)](https://shapoco.github.io/sgfx-examples/demo3d/)
+[![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
+[![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
+[![3D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-rig3d.png)](https://shapoco.github.io/sgfx-examples/rig3d/)
+[![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
+
+## アプリケーション例
+
+|アプリケーション|説明|デバイス|
+|:---|:---|:---|
+|[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D シューティングゲーム|RP2350, RP2040, ESP32-S3, ESP32-P4|
+
+ShapoGFX で何か作ったら、GitHub Discussions の [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) でぜひ見せてください。
+X に投稿する場合は、ハッシュタグ [#ShapoGFX](https://x.com/hashtag/ShapoGFX) を付けていただけると嬉しいです。小さな作品や作りかけのものも歓迎します。
+
+## インストール・使用方法
+
+[リファレンスマニュアル](https://shapoco.github.io/shapo-gfx/ref/) をご覧下さい。
+
+ボード別のスタータープロジェクトと、上のデモのソース (ブラウザ版・実機版) は [sgfx-examples](https://github.com/shapoco/sgfx-examples) にあります。3D 描画のベンチマーク [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) と、4 機種での測定結果もあります。
+AI コーディングエージェントで ShapoGFX を使ったアプリケーションを作る場合は、[AGENTS.md](AGENTS.md) から読ませてください。
+
+## リポジトリ構成
+
+```
+include/shapoco/gfx2d/   2D API と共通の型 (ピクセルフォーマット, Surface, Graphics2D, フォント, vg, rig)
+include/shapoco/gfx3d/   3D レンダラ (Graphics3D, 形状, 静的シーン, 数学)
+src/                     実装
+bin/                     img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect とその依存パッケージ定義
+library.json             PlatformIO マニフェスト
+lvgl_shim/               --lv-include なしで生成した LVGL フォントファイル向けの lvgl.h の代替 (include/shapoco/gfx2d/lv_font_conv.h 参照)
+assets/                  同梱フォントの元データと、それを生成するスクリプト
+docs/                    公開サイト (マニュアルは CI が /ref/ にビルド)
+docsrc/                  マニュアルの Sphinx ソース。CI で /ref/ にデプロイ
+                         (ローカルで読むには `make -C docsrc preview`)
+test/                    自己検査型のテスト
+```
+
+## ライセンス
+
+ShapoGFX 本体は MIT ライセンスです。
+詳細は [LICENSE](LICENSE) をご覧下さい。

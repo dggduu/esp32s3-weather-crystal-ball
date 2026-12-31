@@ -1,0 +1,12 @@
+## Dependencies for the snowglobe demo + GPIO6 touch key.
+## Touch stack copied from touch_sens_basic (see managed_components/).
+dependencies:
+  idf: '>=5.5'
+  espressif/touch_button: ^1.0.0
+  espressif/button: ^4
+  espressif/touch_button_sensor: ^0.3.0
+  espressif/touch_sensor_lowlevel: ^1.0.1
+  espressif/mpu6050: ^1.2.1
+  espp/lsm6dso: ^1.6.0
+  espressif/mdns: ^1.11.3
+  joltwallet/littlefs: ^1.23.4

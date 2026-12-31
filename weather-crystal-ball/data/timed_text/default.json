@@ -1,0 +1,12 @@
+{
+  "id": "default",
+  "title": "Default Timed Text",
+  "enabled": false,
+  "intervalMin": 10,
+  "durationSec": 8,
+  "messages": [
+    "记得喝水",
+    "窗外下雪了",
+    "今天也要开心"
+  ]
+}

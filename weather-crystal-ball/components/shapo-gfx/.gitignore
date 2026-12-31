@@ -1,0 +1,22 @@
+# Build outputs
+build/
+build_release/
+*.ppm
+
+# Editor / tool state
+.vscode/
+.claude/settings.local.json
+tmp.*
+
+# Emscripten
+.emscripten_cache/
+
+# Python
+__pycache__/
+*.pyc
+
+# Sphinx build
+docsrc/_build/
+
+# The manual is built and deployed by .github/workflows/publish-docs.yml
+docs/ref/

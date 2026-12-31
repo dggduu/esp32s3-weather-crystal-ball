@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雪景球 · 控制台</title>
+<style>
+:root{--el-color-primary:#409eff;--el-color-primary-light:#ecf5ff;--el-color-success:#67c23a;--el-color-warning:#e6a23c;--el-color-danger:#f56c6c;--el-text-primary:#303133;--el-text-regular:#606266;--el-text-secondary:#909399;--el-border:#dcdfe6;--el-border-light:#ebeef5;--el-fill:#f5f7fa;--el-bg:#ffffff;}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--el-fill);color:var(--el-text-primary);font-family:"Helvetica Neue",Helvetica,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;font-size:14px;line-height:1.5;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;background:var(--el-bg);border-bottom:1px solid var(--el-border-light);box-shadow:0 2px 8px rgba(0,0,0,.04);z-index:2}
+.brand{font-size:17px;font-weight:600;white-space:nowrap}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;flex:1;min-width:200px}
+.tab{height:32px;padding:0 14px;border-radius:16px;border:1px solid var(--el-border);background:#fff;color:var(--el-text-regular);font-size:13px;cursor:pointer;transition:.15s;white-space:nowrap}
+.tab:hover{color:var(--el-color-primary);border-color:#c6e2ff;background:var(--el-color-primary-light)}
+.tab.active{background:var(--el-color-primary);border-color:var(--el-color-primary);color:#fff}
+.status{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;font-size:12px;padding:2px 9px;border-radius:10px;background:var(--el-color-primary-light);color:var(--el-color-primary);border:1px solid #d9ecff;white-space:nowrap}
+.badge.ok{background:#f0f9eb;color:var(--el-color-success);border-color:#e1f3d8}
+.badge.warn{background:#fdf6ec;color:var(--el-color-warning);border-color:#faecd8}
+.badge.off{background:#f4f4f5;color:var(--el-text-secondary);border-color:#e9e9eb}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border-radius:4px;border:1px solid var(--el-border);background:#fff;color:var(--el-text-regular);font-size:12px;cursor:pointer;white-space:nowrap}
+.btn.danger{color:var(--el-color-danger);border-color:#fbc4c4;background:#fef0f0}
+.btn.danger:hover{background:#f56c6c;border-color:#f56c6c;color:#fff}
+.frame-wrap{flex:1;min-height:0;display:flex}
+iframe{flex:1;border:0;width:100%;height:100%;background:var(--el-fill)}
+.empty{padding:40px;text-align:center;color:var(--el-text-secondary)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">雪景球 · 控制台</div>
+  <div class="tabs" id="tabs"></div>
+  <div class="status">
+    <span id="bWifi" class="badge off">Wi-Fi --</span>
+    <span id="bTime" class="badge off">时间未同步</span>
+    <span id="bIp" class="badge mono">--</span>
+    <button id="reprovBtn" class="btn danger" type="button">重新配网</button>
+  </div>
+</div>
+<div class="frame-wrap">
+  <div id="empty" class="empty" style="display:none;flex:1">尚未注册任何功能模块</div>
+  <iframe id="frame" title="module" style="display:none"></iframe>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let modules = [];
+let current = '';
+let frameUrl = '';
+let modulesSig = '';
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(path, opts){
+  const r = await fetch(path, Object.assign({cache:'no-store'}, opts||{}));
+  const j = await r.json();
+  if(!r.ok || j.ok===false) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+function select(id){
+  const m = modules.find(x=>x.id===id); if(!m) return;
+  current = id;
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active', b.dataset.id===id));
+  if(frameUrl !== m.url){
+    frameUrl = m.url;
+    $('frame').src = m.url;
+  }
+  try{ history.replaceState(null,'','#'+id); }catch(e){}
+}
+function renderTabs(){
+  const box = $('tabs'); box.innerHTML='';
+  modules.forEach(m=>{
+    const b = document.createElement('button');
+    b.className='tab'+(m.id===current?' active':''); b.type='button'; b.dataset.id=m.id;
+    b.textContent=m.title||m.id;
+    b.onclick=()=>select(m.id);
+    box.appendChild(b);
+  });
+  if(modules.length){
+    $('empty').style.display='none'; $('frame').style.display='block';
+    const want = location.hash.replace('#','');
+    let pick = current;
+    if(!pick || !modules.some(m=>m.id===pick)){
+      pick = modules.some(m=>m.id===want) ? want : modules[0].id;
+    }
+    select(pick);
+  }else{
+    current=''; frameUrl='';
+    $('frame').src='about:blank';
+    $('empty').style.display='block'; $('frame').style.display='none';
+  }
+}
+// Refresh the module list as the active mode changes (e.g. switching the
+// diorama model from the files page): mode-scoped pages (dog) appear or
+// disappear automatically, keeping the current tab when it is still valid.
+async function loadModules(force){
+  try{
+    const j = await api('/api/modules');
+    const list = j.modules || [];
+    const sig = (j.mode||'')+'|'+list.map(m=>m.id+':'+(m.title||m.id)).join(',');
+    if(!force && sig===modulesSig) return;
+    modulesSig = sig; modules = list; renderTabs();
+  }catch(e){}
+}
+async function loadStatus(){
+  try{
+    const s = await api('/api/status');
+    const w = $('bWifi');
+    if(s.connected){ w.className='badge ok'; w.textContent='Wi-Fi '+(s.ssid||'已连接')+' · '+(s.rssi||0)+' dBm'; }
+    else { w.className='badge warn'; w.textContent='Wi-Fi 未连接'; }
+    const t = $('bTime');
+    if(s.featureTime===false){ t.className='badge off'; t.textContent='时间功能已关闭'; }
+    else if(s.timeSynced){ t.className='badge ok'; t.textContent='SNTP '+(s.localTime||'已同步'); }
+    else { t.className='badge off'; t.textContent='时间未同步'; }
+    $('bIp').textContent = s.ip || '--';
+  }catch(e){}
+}
+$('reprovBtn').onclick = async () => {
+  if(!confirm('确定清除已保存的 Wi-Fi 并重新配网吗？\n设备会回到配网模式，请连接热点 SnowGlobe-Setup 后访问 http://192.168.7.1 重新配网。')) return;
+  const b=$('reprovBtn'); b.disabled=true;
+  try{
+    await api('/api/reprovision', {method:'POST'});
+    setTimeout(()=>{ location.href='http://192.168.7.1/'; }, 1500);
+  }catch(e){ alert('操作失败：'+e.message); b.disabled=false; }
+};
+loadModules(true);
+loadStatus();
+setInterval(loadStatus, 4000);
+setInterval(()=>loadModules(false), 2000);
+</script>
+</body>
+</html>

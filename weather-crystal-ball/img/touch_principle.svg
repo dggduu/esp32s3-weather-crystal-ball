@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 300" width="1120" height="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+<defs>
+<marker id="ar3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#79747E"/></marker>
+</defs>
+<rect x="0" y="0" width="1120" height="300" rx="28" fill="#FEF7FF"/>
+<text x="34" y="48" font-size="18" font-weight="700" fill="#1D1B20">铜箔触摸硬件要点：走线要短，铜箔跟手指差不多大</text>
+<rect x="30" y="78" width="200" height="110" rx="20" fill="#FFD8E4" stroke="#7D5260" stroke-width="2"/>
+<text x="48" y="112" font-size="16" font-weight="700" fill="#31111D">铜箔焊盘</text>
+<text x="48" y="137" font-size="13" fill="#31111D">≈ 手指大小</text>
+<text x="48" y="160" font-size="12" fill="#49454F">约 8 到 12 mm 的圆形或方形</text>
+<rect x="270" y="78" width="200" height="110" rx="20" fill="#EADDFF" stroke="#6750A4" stroke-width="2"/>
+<text x="288" y="112" font-size="16" font-weight="700" fill="#21005D">短走线</text>
+<text x="288" y="137" font-size="13" fill="#21005D">越短越好</text>
+<text x="288" y="160" font-size="12" fill="#49454F">远离扬声器、天线和电源</text>
+<rect x="510" y="78" width="200" height="110" rx="20" fill="#E8DEF8" stroke="#625B71" stroke-width="2"/>
+<text x="528" y="112" font-size="16" font-weight="700" fill="#1D192B">串联电阻</text>
+<text x="528" y="137" font-size="13" fill="#1D192B">R25 510Ω</text>
+<text x="528" y="160" font-size="12" fill="#49454F">470Ω – 2kΩ 均可</text>
+<rect x="750" y="78" width="200" height="110" rx="20" fill="#F3EDF7" stroke="#79747E" stroke-width="2"/>
+<text x="768" y="112" font-size="16" font-weight="700" fill="#1D1B20">GPIO6，CH6</text>
+<text x="768" y="137" font-size="13" fill="#1D1B20">电容触摸通道</text>
+<text x="768" y="160" font-size="12" fill="#49454F">可作为深度睡眠的唤醒源</text>
+<path d="M230,133 L270,133" fill="none" stroke="#79747E" stroke-width="2" marker-end="url(#ar3)"/>
+<path d="M470,133 L510,133" fill="none" stroke="#79747E" stroke-width="2" marker-end="url(#ar3)"/>
+<path d="M710,133 L750,133" fill="none" stroke="#79747E" stroke-width="2" marker-end="url(#ar3)"/>
+<rect x="30" y="218" width="1060" height="56" rx="16" fill="#F3EDF7"/>
+<text x="50" y="242" font-size="12" fill="#49454F">上电或复位后的 1 到 2 秒内不要碰铜箔，底层驱动会自动把基准校准到约 5000 counts。</text>
+<text x="50" y="262" font-size="12" fill="#49454F">铜箔用 502 胶水粘牢在底座内侧，用最短的线焊到 PCB 的 U9 或 TK 焊盘。阈值与消抖用 project-test-s3-touch 调好后写入 board_config.h。</text>
+</svg>

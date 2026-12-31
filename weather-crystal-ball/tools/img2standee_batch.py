@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Batch-convert a folder of character images into littlefs standee assets
+(one .sst per image in the output directory, default data/standee).
+
+Each image becomes one .sst file with its own ARGB4444 texture, extruded
+silhouette rim, dimensions and palette, written by img2standee.write_sst().
+The firmware lists /littlefs/standee/*.sst at runtime (web portal or short
+TouchKey press while the HUD is hidden cycles through them). When --output
+ends with .hpp the legacy compiled-in gallery header is generated instead.
+
+Usage:
+  CLI mode:
+    python3 tools/img2standee_batch.py --input-dir tools/standee_images \
+        --output data/standee --texture-size 256 --model-height 1.08
+
+  Interactive mode (no arguments, or -I / --interactive):
+    python3 tools/img2standee_batch.py
+    python3 tools/img2standee_batch.py --interactive
+"""
+
+import argparse
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import img2standee as single  # noqa: E402  (sibling script in tools/)
+
+DEFAULT_INPUT_DIR = "tools/standee_images"
+DEFAULT_OUTPUT = "data/standee"
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def natural_key(name: str):
+    stem, ext = os.path.splitext(name.lower())
+    key = []
+    for part in re.split(r"(\d+)", stem):
+        if not part:
+            continue
+        key.append((1, int(part)) if part.isdigit() else (2, part))
+    # End-of-stem sorts before any suffix, so "ref.png" comes before "ref1.png".
+    key.append((0, 0))
+    key.append((2, ext))
+    return key
+
+
+def list_images(folder: str) -> list[str]:
+    if not os.path.isdir(folder):
+        return []
+    names = []
+    for name in os.listdir(folder):
+        if name.startswith("."):
+            continue
+        if os.path.splitext(name)[1].lower() not in IMAGE_EXTENSIONS:
+            continue
+        if os.path.isfile(os.path.join(folder, name)):
+            names.append(name)
+    names.sort(key=natural_key)
+    return names
+
+
+def c_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def write_pixels(f, name: str, words: list[int]) -> None:
+    f.write(f"static const uint16_t {name}[{len(words)}] = {{\n")
+    for i in range(0, len(words), 12):
+        chunk = ", ".join(f"0x{w:04X}" for w in words[i : i + 12])
+        f.write(f"    {chunk},\n")
+    f.write("};\n\n")
+
+
+def write_rim(f, idx: int, data: dict) -> None:
+    suffix = f"_{idx:02d}"
+    verts = data["rim_verts"]
+    indices = data["rim_indices"]
+    edge_col_u32 = data["edge_col_u32"]
+    f.write(f"static const shapoco::gfx3d::Vertex kRimVerts{suffix}"
+            f"[{max(1, len(verts))}] = {{\n")
+    if verts:
+        for (vx, vy, vz, nx, ny, nz) in verts:
+            f.write(
+                f"    {{{{{vx:.4f}f, {vy:.4f}f, {vz:.4f}f}}, "
+                f"{{{nx:.3f}f, {ny:.3f}f, {nz:.3f}f}}, "
+                f"{{0.0f, 0.0f}}, 0x{edge_col_u32:08X}u}},\n"
+            )
+    else:
+        f.write("    {{0, 0, 0}, {0, 1, 0}, {0, 0}, 0xFFFFFFFFu},\n")
+    f.write("};\n\n")
+
+    f.write(f"static const uint16_t kRimIndices{suffix}"
+            f"[{max(1, len(indices))}] = {{\n")
+    if indices:
+        for i in range(0, len(indices), 18):
+            chunk = ", ".join(str(v) for v in indices[i : i + 18])
+            f.write(f"    {chunk},\n")
+    else:
+        f.write("    0,\n")
+    f.write("};\n\n")
+
+
+def generate_gallery_header(args: argparse.Namespace) -> None:
+    if not single.is_pow2(args.size) or not (32 <= args.size <= 512):
+        sys.exit(
+            f"Error: --texture-size must be a power of two from 32 to 512 "
+            f"(got {args.size})"
+        )
+    folder = args.input_dir
+    files = list_images(folder)
+    if not files:
+        sys.exit(
+            f"Error: no images ({', '.join(sorted(IMAGE_EXTENSIONS))}) in {folder}"
+        )
+
+    print(f"Converting {len(files)} image(s) from {folder}")
+    assets = []
+    used_names: dict[str, int] = {}
+    for i, fname in enumerate(files):
+        print(f"  [{i + 1}/{len(files)}] {fname}")
+        data = single.build_asset_data(args, os.path.join(folder, fname))
+        stem = os.path.splitext(fname)[0]
+        # Keep the display name unique when two files only differ by extension.
+        if stem in used_names:
+            used_names[stem] += 1
+            stem = f"{stem}_{used_names[stem]}"
+        else:
+            used_names[stem] = 1
+        assets.append((fname, stem, data))
+
+    palette = single.palette_from_args(args)
+    tex_bytes = sum(len(d["tex_words"]) * 2 for _, _, d in assets)
+    rim_vertex_bytes = sum(max(1, len(d["rim_verts"])) * 36
+                           for _, _, d in assets)
+    rim_index_bytes = sum(max(1, len(d["rim_indices"])) * 2
+                          for _, _, d in assets)
+    guard = f"{args.name.upper()}_HPP"
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    with open(args.output, "w", encoding="utf-8") as f:
+        f.write("// Auto-generated by tools/img2standee_batch.py from "
+                f"{folder}\n")
+        f.write(f"// Images: {len(assets)}, texture {args.size}x{args.size} "
+                f"ARGB4444 ({tex_bytes} B) + rims ({rim_vertex_bytes + rim_index_bytes} B)\n")
+        f.write(f"// Usage: CONFIG_SNOWGLOBE_STANDEE_GALLERY=y\n")
+        f.write(f"#ifndef {guard}\n")
+        f.write(f"#define {guard}\n\n")
+        f.write("#include <cstdint>\n\n")
+        f.write('#include "shapoco/gfx3d/gfx3d.hpp"\n\n')
+        f.write("namespace app::standee_gallery {\n\n")
+        f.write(f"constexpr int kAssetCount = {len(assets)};\n\n")
+        f.write("struct Asset {\n")
+        f.write("  const char *name;\n")
+        f.write("  int texWidth;\n")
+        f.write("  int texHeight;\n")
+        f.write("  float width;\n")
+        f.write("  float height;\n")
+        f.write("  float thickness;\n")
+        f.write("  float yOffset;\n")
+        f.write("  uint32_t edgeColor;\n")
+        f.write("  bool mirrorBack;\n")
+        f.write("  const uint16_t *texPixels;\n")
+        f.write("  const shapoco::gfx3d::Vertex *rimVerts;\n")
+        f.write("  int rimVertCount;\n")
+        f.write("  const uint16_t *rimIndices;\n")
+        f.write("  int rimIndexCount;\n")
+        f.write("};\n\n")
+        f.write("// Skybox and pedestal palette (ARGB; alpha is always FF), shared by\n")
+        f.write("// all gallery images.\n")
+        for const, value in palette:
+            f.write(f"constexpr uint32_t {const} = 0x{value:08X}u;\n")
+        f.write("\n")
+
+        for idx, (fname, stem, data) in enumerate(assets):
+            suffix = f"_{idx:02d}"
+            f.write(f"// {fname}: {len(data['rim_indices']) // 3} rim tris\n")
+            f.write(f"static const char kName{suffix}[] = "
+                    f"\"{c_escape(stem)}\";\n")
+            write_pixels(f, f"kTexPixels{suffix}", data["tex_words"])
+            write_rim(f, idx, data)
+
+        f.write(f"static const Asset kAssets[kAssetCount] = {{\n")
+        for idx, (fname, stem, data) in enumerate(assets):
+            suffix = f"_{idx:02d}"
+            f.write(
+                f"    {{kName{suffix}, {data['size']}, {data['size']}, "
+                f"{data['width_world']:.4f}f, {data['height']:.4f}f, "
+                f"{data['thickness']:.4f}f, {data['y_offset']:.4f}f, "
+                f"0x{data['edge_col_u32']:08X}u, "
+                f"{'true' if data['mirror_back'] else 'false'},\n"
+                f"     kTexPixels{suffix}, kRimVerts{suffix}, "
+                f"{len(data['rim_verts'])}, kRimIndices{suffix}, "
+                f"{len(data['rim_indices'])}}},\n"
+            )
+        f.write("};\n\n")
+        f.write("}  // namespace app::standee_gallery\n\n")
+        f.write(f"#endif  // {guard}\n")
+
+    print(
+        f"Generated {args.output}\n"
+        f"  Images  : {len(assets)} ({', '.join(stem for _, stem, _ in assets)})\n"
+        f"  Texture : {args.size}x{args.size} ARGB4444, {tex_bytes} B total in Flash\n"
+        f"  Rims    : {rim_vertex_bytes + rim_index_bytes} B total in Flash\n"
+        f"  Size    : height={args.height:.2f}, thickness={args.thickness:.3f}, "
+        f"y_offset={args.y_offset:.3f}"
+    )
+    print("Set CONFIG_SNOWGLOBE_STANDEE_GALLERY=y and rebuild to use the gallery.")
+
+
+def safe_stem(stem: str) -> str:
+    out = []
+    for ch in stem:
+        if ch.isascii() and (ch.isalnum() or ch in "-_"):
+            out.append(ch)
+        else:
+            out.append("_")
+    cleaned = re.sub(r"_+", "_", "".join(out)).strip("_-")
+    # Drop fragments without at least two ASCII letters/digits (e.g. Chinese
+    # names leave only stray latin suffixes); the index prefix keeps order.
+    if sum(1 for c in cleaned if c.isalnum()) < 2:
+        return ""
+    return cleaned[:40]
+
+
+def generate_sst_dir(args: argparse.Namespace) -> None:
+    if not single.is_pow2(args.size) or not (32 <= args.size <= 512):
+        sys.exit(
+            f"Error: --texture-size must be a power of two from 32 to 512 "
+            f"(got {args.size})"
+        )
+    folder = args.input_dir
+    files = list_images(folder)
+    if not files:
+        sys.exit(
+            f"Error: no images ({', '.join(sorted(IMAGE_EXTENSIONS))}) in {folder}"
+        )
+    out_dir = args.output
+    os.makedirs(out_dir, exist_ok=True)
+    prefix = getattr(args, "name_prefix", "") or ""
+    print(f"Converting {len(files)} image(s) from {folder} -> {out_dir}")
+    total_bytes = 0
+    used_names: dict[str, int] = {}
+    used_displays: set[str] = set()
+    for i, fname in enumerate(files):
+        data = single.build_asset_data(args, os.path.join(folder, fname))
+        stem = os.path.splitext(fname)[0]
+        if stem in used_names:
+            used_names[stem] += 1
+            display = f"{stem}_{used_names[stem]}"
+        else:
+            used_names[stem] = 1
+            display = stem
+        # The .sst header stores at most 31 UTF-8 bytes; long Chinese names
+        # often share the same prefix, so make the stored display name unique.
+        display = single.sst_display_name(display).decode("utf-8", "ignore")
+        if display in used_displays:
+            base_raw = stem.encode("utf-8")
+            for k in range(2, 100):
+                suffix = f"_{k:02d}".encode()
+                pre = base_raw[: max(0, 31 - len(suffix))]
+                while pre and (pre[-1] & 0xC0) == 0x80:
+                    pre = pre[:-1]
+                cand = (pre + suffix).decode("utf-8", "ignore")
+                if cand not in used_displays:
+                    display = cand
+                    break
+        used_displays.add(display)
+        safe = safe_stem(stem)
+        out_name = f"{prefix}{i + 1:02d}" + (f"_{safe}" if safe else "") + ".sst"
+        out_path = os.path.join(out_dir, out_name)
+        written = single.write_sst(out_path, data, display)
+        total_bytes += written
+        print(f"  [{i + 1}/{len(files)}] {fname} -> {out_name} ({written} B)")
+    print(
+        f"Generated {len(files)} .sst file(s) in {out_dir} "
+        f"({total_bytes} B total)\n"
+        f"  Size    : height={args.height:.2f}, thickness={args.thickness:.3f}, "
+        f"y_offset={args.y_offset:.3f}"
+    )
+    print("Upload them from the web portal (模型与文件) or rebuild/flash the littlefs image.")
+
+
+def generate_output(args: argparse.Namespace) -> None:
+    if str(args.output).lower().endswith(".hpp"):
+        generate_gallery_header(args)
+    else:
+        generate_sst_dir(args)
+
+
+def run_interactive() -> argparse.Namespace:
+    print("=== SnowGlobe 立牌图库批量生成工具 (交互模式) ===")
+    print("直接回车即可使用括号内的默认值。\n")
+
+    while True:
+        folder = single.prompt_str("1. 输入图片文件夹路径", DEFAULT_INPUT_DIR)
+        files = list_images(folder)
+        if files:
+            print(f"  找到 {len(files)} 张图片: {', '.join(files)}")
+            break
+        print(f"  文件夹不存在或没有图片: {folder}")
+
+    out = single.prompt_str(
+        "2. 输出文件夹路径（写入多个 .sst；以 .hpp 结尾则生成旧版图库头文件）",
+        DEFAULT_OUTPUT,
+    )
+    opts = single.prompt_generation_options()
+    palette = {dest: opts[dest] for dest, *_ in single.PALETTE_FIELDS}
+
+    print("\n--- 配置摘要 ---")
+    print(f"  输入文件夹: {folder} ({len(files)} 张)")
+    print(f"  输出: {out}")
+    print(
+        f"  参数: size={opts['size']}, height={opts['height']}, "
+        f"thickness={opts['thickness']}, max_rim_tris={opts['max_rim_tris']}, "
+        f"simplify={opts['simplify']}, edge={opts['edge_color']}, "
+        f"bg={opts['bg_remove']}, mirror_back={opts['double_sided_back']}"
+    )
+    print(f"  天空盒: top={palette['sky_top']}, mid={palette['sky_mid']}, "
+          f"horizon={palette['sky_horizon']}, low={palette['sky_low']}")
+    print(f"  底座  : top={palette['pedestal_top']}, gold={palette['pedestal_gold']}, "
+          f"gold_shade={palette['pedestal_gold_shade']}, body={palette['pedestal_body']}, "
+          f"base={palette['pedestal_base']}")
+    if not single.prompt_bool("确认开始生成?", True):
+        sys.exit("已取消。")
+
+    return argparse.Namespace(
+        input_dir=folder,
+        output=out,
+        name="standee_gallery",
+        edge_grid=64,
+        smooth_iters=2,
+        alpha_threshold=48,
+        bg_tolerance=28,
+        padding=0.03,
+        y_offset=0.0,
+        **opts,
+    )
+
+
+def main() -> None:
+    if len(sys.argv) == 1:
+        args = run_interactive()
+    else:
+        parser = single.build_parser(batch=True)
+        parser.add_argument(
+            "--input-dir", dest="input_dir", default=DEFAULT_INPUT_DIR,
+            help=f"Folder with the character images (flat, PNG/JPG/JPEG/WebP/BMP; "
+                 f"default: {DEFAULT_INPUT_DIR})",
+        )
+        parser.add_argument(
+            "--name-prefix", dest="name_prefix", default="",
+            help="Prefix added to each generated .sst file name",
+        )
+        args = parser.parse_args()
+        if args.interactive:
+            args = run_interactive()
+    generate_output(args)
+
+
+if __name__ == "__main__":
+    main()

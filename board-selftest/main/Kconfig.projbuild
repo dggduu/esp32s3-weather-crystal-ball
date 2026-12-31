@@ -1,0 +1,435 @@
+menu "Board Function Tests"
+
+    menu "1. Wi-Fi antenna test"
+        config TEST_WIFI
+            bool "Enable Wi-Fi test (scan + optional STA connect)"
+            default y
+            help
+                Initializes Wi-Fi in station mode, performs a scan and prints
+                nearby APs with RSSI. If an SSID is configured below, also
+                connects to it and prints the obtained IP address.
+                PASS: at least one AP is found (or the configured AP connects).
+
+        config TEST_WIFI_SSID
+            string "Wi-Fi SSID (empty = scan only)"
+            depends on TEST_WIFI
+            default ""
+
+        config TEST_WIFI_PASSWORD
+            string "Wi-Fi password"
+            depends on TEST_WIFI
+            default ""
+
+        config TEST_WIFI_SCAN_INTERVAL_SEC
+            int "Repeat scan interval in seconds (0 = scan once)"
+            depends on TEST_WIFI
+            range 0 3600
+            default 10
+            help
+                When no SSID is configured, the scan is repeated every N
+                seconds so the antenna can be checked by covering it and
+                watching the strongest RSSI change. 0 = scan once.
+
+        config TEST_WIFI_CONNECT_TIMEOUT_SEC
+            int "STA connect timeout in seconds"
+            depends on TEST_WIFI
+            range 3 120
+            default 15
+    endmenu
+
+    menu "2. IMU test (LSM6DS3TR-C over I2C)"
+        config TEST_IMU
+            bool "Enable LSM6DS3TR-C I2C test"
+            default y
+            help
+                Probes the LSM6DS3TR-C on I2C, checks WHO_AM_I (0x6A),
+                configures 104 Hz accel/gyro and prints samples periodically.
+                PASS: WHO_AM_I matches and samples can be read.
+
+        config TEST_IMU_I2C_PORT
+            int "I2C controller port"
+            depends on TEST_IMU
+            range 0 1
+            default 0
+
+        config TEST_IMU_SDA_GPIO
+            int "I2C SDA GPIO (board: GPIO17)"
+            depends on TEST_IMU
+            range 0 48
+            default 17
+
+        config TEST_IMU_SCL_GPIO
+            int "I2C SCL GPIO (board: GPIO18)"
+            depends on TEST_IMU
+            range 0 48
+            default 18
+
+        config TEST_IMU_INT_GPIO
+            int "IMU INT1 GPIO (board: GPIO16, -1 = unused)"
+            depends on TEST_IMU
+            range -1 48
+            default 16
+
+        config TEST_IMU_I2C_ADDR
+            hex "7-bit I2C address (SA0=GND -> 0x6A, SA0=VDD -> 0x6B)"
+            depends on TEST_IMU
+            default 0x6A
+
+        config TEST_IMU_I2C_HZ
+            int "I2C clock frequency (Hz)"
+            depends on TEST_IMU
+            range 10000 1000000
+            default 400000
+
+        config TEST_IMU_INTERVAL_MS
+            int "Sample print interval (ms)"
+            depends on TEST_IMU
+            range 50 5000
+            default 200
+    endmenu
+
+    menu "3. LCD test (ST77916 360x360 QSPI, BOE1.8)"
+        config TEST_LCD
+            bool "Enable ST77916 QSPI LCD test"
+            default y
+            help
+                Powers up the panel (LCD_IOVCC, reset, backlight), runs the
+                BOE1.8 ST77916 vendor init sequence over QSPI and pushes a
+                color-bar test pattern. PASS: init and frame transfer succeed.
+
+        config TEST_LCD_SCLK_GPIO
+            int "QSPI SCLK GPIO (board: GPIO15)"
+            depends on TEST_LCD
+            range 0 48
+            default 15
+
+        config TEST_LCD_D0_GPIO
+            int "QSPI D0 GPIO (board: GPIO10)"
+            depends on TEST_LCD
+            range 0 48
+            default 10
+
+        config TEST_LCD_D1_GPIO
+            int "QSPI D1 GPIO (board: GPIO11)"
+            depends on TEST_LCD
+            range 0 48
+            default 11
+
+        config TEST_LCD_D2_GPIO
+            int "QSPI D2 GPIO (board: GPIO12)"
+            depends on TEST_LCD
+            range 0 48
+            default 12
+
+        config TEST_LCD_D3_GPIO
+            int "QSPI D3 GPIO (board: GPIO13)"
+            depends on TEST_LCD
+            range 0 48
+            default 13
+
+        config TEST_LCD_CS_GPIO
+            int "LCD CS GPIO (board: GPIO14)"
+            depends on TEST_LCD
+            range 0 48
+            default 14
+
+        config TEST_LCD_RST_GPIO
+            int "LCD RST GPIO (board: GPIO9)"
+            depends on TEST_LCD
+            range 0 48
+            default 9
+
+        config TEST_LCD_BL_GPIO
+            int "Backlight enable GPIO (board: GPIO7, active high via Q1)"
+            depends on TEST_LCD
+            range 0 48
+            default 7
+
+        config TEST_LCD_PWR_EN_GPIO
+            int "LCD IOVCC power enable GPIO (board: GPIO8, active low via Q2)"
+            depends on TEST_LCD
+            range 0 48
+            default 8
+
+        config TEST_LCD_PWR_EN_ACTIVE_LOW
+            bool "LCD IOVCC enable is active low (P-MOSFET gate)"
+            depends on TEST_LCD
+            default y
+            help
+                The board drives LCD_IOVCC through P-MOSFET Q2 whose gate is
+                on GPIO8: pulling GPIO8 low turns the panel I/O rail on.
+
+        config TEST_LCD_PCLK_MHZ
+            int "QSPI pixel clock (MHz)"
+            depends on TEST_LCD
+            range 10 80
+            default 40
+
+        config TEST_LCD_MIRROR_X
+            bool "Mirror X (MADCTL)"
+            depends on TEST_LCD
+            default y
+
+        config TEST_LCD_MIRROR_Y
+            bool "Mirror Y (MADCTL)"
+            depends on TEST_LCD
+            default y
+
+        config TEST_LCD_SWAP_XY
+            bool "Swap X/Y (MADCTL)"
+            depends on TEST_LCD
+            default n
+    endmenu
+
+    menu "4. I2S audio test (MAX98357A + speaker)"
+        config TEST_I2S
+            bool "Enable MAX98357A I2S tone test"
+            default y
+            help
+                Enables the PA rail (PA_3V3 via Q3, GPIO1 low), releases
+                SD_MODE (GPIO39 high), starts I2S std TX and plays a
+                continuous sine tone on the speaker. PASS: I2S writes succeed.
+
+        choice TEST_I2S_MODE
+            prompt "I2S test mode"
+            depends on TEST_I2S
+            default TEST_I2S_MODE_COMM
+            help
+                Communication only: initializes I2S TX, pushes a fixed number
+                of DMA buffers and checks every write completes with the
+                expected byte count. No continuous tone is played; PASS means
+                the I2S peripheral/clock/DMA path is running.
+
+                Tone output: additionally streams a continuous sine wave to
+                the speaker for audible verification.
+
+            config TEST_I2S_MODE_COMM
+                bool "Communication only (verify I2S TX DMA writes, no tone)"
+            config TEST_I2S_MODE_TONE
+                bool "Tone output (continuous sine on speaker)"
+        endchoice
+
+        config TEST_I2S_COMM_CHUNKS
+            int "Number of DMA chunks to write in communication-only mode"
+            depends on TEST_I2S && TEST_I2S_MODE_COMM
+            range 1 1000
+            default 16
+            help
+                Each chunk is 256 frames x 2 channels x 16 bit = 1024 bytes.
+
+        config TEST_I2S_BCLK_GPIO
+            int "I2S BCLK GPIO (board: GPIO41)"
+            depends on TEST_I2S
+            range 0 48
+            default 41
+
+        config TEST_I2S_LRCLK_GPIO
+            int "I2S LRCLK/WS GPIO (board: GPIO42)"
+            depends on TEST_I2S
+            range 0 48
+            default 42
+
+        config TEST_I2S_DOUT_GPIO
+            int "I2S DOUT/DIN GPIO (board: GPIO40)"
+            depends on TEST_I2S
+            range 0 48
+            default 40
+
+        config TEST_I2S_SD_MODE_GPIO
+            int "MAX98357A SD_MODE GPIO (board: GPIO39, -1 = leave floating)"
+            depends on TEST_I2S
+            range -1 48
+            default 39
+
+        config TEST_I2S_PA_EN_GPIO
+            int "PA 3V3 enable GPIO (board: GPIO1, active low via Q3, -1 = unused)"
+            depends on TEST_I2S
+            range -1 48
+            default 1
+
+        config TEST_I2S_SAMPLE_RATE
+            int "Sample rate (Hz)"
+            depends on TEST_I2S
+            range 8000 96000
+            default 16000
+
+        config TEST_I2S_TONE_HZ
+            int "Tone frequency (Hz)"
+            depends on TEST_I2S && TEST_I2S_MODE_TONE
+            range 100 5000
+            default 1000
+
+        config TEST_I2S_AMPLITUDE_PCT
+            int "Tone amplitude (% of full scale)"
+            depends on TEST_I2S && TEST_I2S_MODE_TONE
+            range 1 100
+            default 30
+    endmenu
+
+    menu "5. TouchKey test (GPIO6 capacitive touch)"
+        config TEST_TOUCH
+            bool "Enable TouchKey (GPIO6 copper foil) test"
+            default y
+            help
+                Initializes the ESP32-S3 capacitive touch sensor on GPIO6
+                (U9 touch pad -> R25 510R -> GPIO6), calibrates the benchmark,
+                prints benchmark/smooth/delta periodically and reports
+                PRESSED / RELEASED events when the pad is touched.
+                PASS: controller init, initial scan and threshold calibration
+                succeed and data is being read.
+
+        config TEST_TOUCH_CHANNEL
+            int "Touch channel ID (ESP32-S3: channel == GPIO number)"
+            depends on TEST_TOUCH
+            range 1 14
+            default 6
+            help
+                Board touch pad is on GPIO6 -> touch channel 6.
+
+        config TEST_TOUCH_THRESHOLD_PERMILLE
+            int "Active threshold in per-mille of benchmark (default 20 = 2.0%)"
+            depends on TEST_TOUCH
+            range 1 200
+            default 20
+            help
+                active_thresh = benchmark * permille / 1000. A touch is
+                detected when smooth - benchmark exceeds this threshold.
+                Increase if noise triggers false presses, decrease if light
+                touches are missed.
+
+        config TEST_TOUCH_PRINT_INTERVAL_MS
+            int "Status print interval (ms)"
+            depends on TEST_TOUCH
+            range 50 5000
+            default 200
+    endmenu
+
+
+    menu "6. Battery ADC test (GPIO4, 1:1 divider)"
+        config TEST_BAT
+            bool "Enable battery voltage ADC test on GPIO4 (ADC1_CH3)"
+            default y
+            help
+                Board circuit: VBAT -- R9 100k --+-- GPIO4 -- R12 100k -- GND,
+                C26 100nF. 1:1 resistor divider, so VBAT = 2 x GPIO4 voltage.
+                Uses ADC1 channel 3 with 12 dB attenuation and eFuse curve
+                calibration (fallback raw scaling if unavailable).
+                PASS: ADC init/calibration succeeds and a voltage is read.
+
+        config TEST_BAT_RATIO_X10
+            int "VBAT / pin voltage ratio x10 (1:1 divider = 20)"
+            depends on TEST_BAT
+            range 10 50
+            default 20
+
+        config TEST_BAT_SAMPLES
+            int "ADC samples averaged per reading"
+            depends on TEST_BAT
+            range 1 32
+            default 8
+
+        config TEST_BAT_INTERVAL_MS
+            int "Print interval (ms)"
+            depends on TEST_BAT
+            range 100 10000
+            default 1000
+    endmenu
+
+    menu "7. HTTP client connectivity test"
+        config TEST_HTTP
+            bool "Enable HTTP client test (Wi-Fi STA + GET configured URL)"
+            default n
+            help
+                Initializes Wi-Fi in station mode, connects to the AP below,
+                then performs an HTTP(S) GET request to the configured URL and
+                prints the status code, content length and a body snippet.
+                PASS: connection succeeds and status code is 2xx/3xx.
+                Note: do not enable together with test 1 (Wi-Fi) unless that
+                test has an empty SSID (both initialize the Wi-Fi driver).
+
+        config TEST_HTTP_URL
+            string "URL to request (http:// or https://)"
+            depends on TEST_HTTP
+            default "http://example.com/"
+
+        config TEST_HTTP_WIFI_SSID
+            string "Wi-Fi SSID"
+            depends on TEST_HTTP
+            default ""
+
+        config TEST_HTTP_WIFI_PASSWORD
+            string "Wi-Fi password"
+            depends on TEST_HTTP
+            default ""
+
+        config TEST_HTTP_WIFI_TIMEOUT_SEC
+            int "Wi-Fi connect timeout in seconds"
+            depends on TEST_HTTP
+            range 3 120
+            default 15
+
+        config TEST_HTTP_TIMEOUT_SEC
+            int "HTTP request timeout in seconds"
+            depends on TEST_HTTP
+            range 1 120
+            default 10
+
+        config TEST_HTTP_TLS_VERIFY
+            bool "Verify TLS certificate with ESP-IDF cert bundle (https only)"
+            depends on TEST_HTTP
+            default y
+            help
+                When enabled, https URLs are verified against the bundled root
+                CA store. Disable to skip verification (test only, insecure).
+
+        config TEST_HTTP_INTERVAL_SEC
+            int "Repeat request interval in seconds (0 = request once)"
+            depends on TEST_HTTP
+            range 0 3600
+            default 0
+    endmenu
+
+    menu "8. USB CDC test (USB-Serial-JTAG device port)"
+        config TEST_USB_CDC
+            bool "Enable USB CDC test (host connect detect + optional echo)"
+            default n
+            help
+                Installs the USB-Serial-JTAG driver (the ESP32-S3 native USB
+                port on GPIO19/20 enumerates as a CDC ACM serial device),
+                waits for the host to connect (SOF packets), then echoes
+                received bytes back and prints RX/TX counters.
+                PASS: driver installed and USB host connection detected.
+                Note: log output is also mirrored to this USB port when the
+                USB-Serial-JTAG console is enabled.
+
+        config TEST_USB_CDC_CONNECT_TIMEOUT_SEC
+            int "Wait timeout for USB host connection in seconds (0 = wait forever)"
+            depends on TEST_USB_CDC
+            range 0 300
+            default 15
+
+        config TEST_USB_CDC_ECHO
+            bool "Echo received bytes back to host (loopback test)"
+            depends on TEST_USB_CDC
+            default y
+
+        config TEST_USB_CDC_TX_BUFFER
+            int "Driver TX ring buffer size (bytes)"
+            depends on TEST_USB_CDC
+            range 64 8192
+            default 512
+
+        config TEST_USB_CDC_RX_BUFFER
+            int "Driver RX ring buffer size (bytes)"
+            depends on TEST_USB_CDC
+            range 64 8192
+            default 512
+
+        config TEST_USB_CDC_STAT_INTERVAL_SEC
+            int "Statistics print interval in seconds"
+            depends on TEST_USB_CDC
+            range 1 3600
+            default 5
+    endmenu
+
+endmenu

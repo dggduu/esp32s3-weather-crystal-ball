@@ -1,0 +1,245 @@
+menu "SnowGlobe Application"
+
+    choice SNOWGLOBE_BOARD
+        prompt "Target board"
+        default SNOWGLOBE_BOARD_SNOWGLOBE_PROD_BOARD
+        help
+            Only the selected board implementation under main/boards/<name>/
+            is compiled in and registered as the active board::Board in
+            app_main(). A board implements the board::Board API (display,
+            input, memory, IMU device) and exposes its IMU through
+            board::imu() / board::readImu() to upper layers.
+
+        config SNOWGLOBE_BOARD_SNOWGLOBE_PROD_BOARD
+            bool "Snowglobe production board (ESP32-S3R8 + ST77916 360x360 QSPI + TouchKey + LSM6DS3TR-C)"
+            help
+                Production "电子水晶球" board: LCD_IOVCC enable on GPIO8 is
+                active low (P-MOS Q2), IMU is LSM6DS3TR-C at I2C 0x6A, and
+                the MAX98357A I2S amp pins are reserved.
+
+        config SNOWGLOBE_BOARD_SNOWGLOBE_BOARD
+            bool "Snowglobe dev board (minimal ESP32-S3 + ST77916 360x360 QSPI + TouchKey + MPU6050)"
+            help
+                Bring-up setup built from a minimal ESP32-S3 dev board plus
+                modules: LCD_IOVCC enable on GPIO8 is active high, IMU is an
+                MPU6050 breakout module.
+    endchoice
+
+    choice SNOWGLOBE_MODEL
+        prompt "Diorama model compiled into the firmware"
+        default SNOWGLOBE_MODEL_HOUSE
+        help
+            Only the selected diorama model implementation under
+            main/models/model_<id>/ is compiled into the firmware. Switch it
+            here (or with tools/snowglobe_cli.py config set model <id>) and
+            rebuild to change the display mode; the dog mode also compiles its
+            exclusive web page and emotion bubble. The compiled model still
+            needs its littlefs manifest /model/<id>.json (data/model/<id>.json
+            in the littlefs image) to be selectable at runtime; manifests for
+            models that are not compiled in are ignored, and if the compiled
+            model's manifest is missing, boot falls back to the compiled model.
+
+        config SNOWGLOBE_MODEL_HOUSE
+            bool "Snowy cottage (house)"
+        config SNOWGLOBE_MODEL_DOG
+            bool "Animated dog (dog)"
+        config SNOWGLOBE_MODEL_TREE
+            bool "Four-season tree (tree)"
+        config SNOWGLOBE_MODEL_STANDEE
+            bool "Chibi display stand (standee)"
+    endchoice
+
+    menu "Feature switches"
+        choice SNOWGLOBE_WEATHER_SOURCE
+            prompt "Weather source (mutually exclusive)"
+            default SNOWGLOBE_FEATURE_WEATHER
+            help
+                Choose either the real weather feature (Open-Meteo fetch, HUD
+                forecast) or the snow-only mode. They are mutually exclusive:
+                selecting one turns the other off.
+
+            config SNOWGLOBE_FEATURE_WEATHER
+                bool "Weather (Open-Meteo fetch, HUD forecast, real weather)"
+                help
+                    Enable the weather feature: the network task fetches
+                    Open-Meteo weather for the configured cities, the HUD shows
+                    the hourly forecast and the globe uses the current weather.
+                    When disabled no weather requests are made, the HUD hides
+                    the forecast rows, and the globe uses the built-in default
+                    weather (clear, 12 C).
+
+            config SNOWGLOBE_SNOW_ONLY
+                bool "Snow-only mode (always snowing, no weather fetch)"
+                help
+                    The globe always shows steady snowfall (Sky::Snow, -4 C,
+                    gentle wind) and the network task makes no weather
+                    requests at all. Mutually exclusive with the Weather
+                    feature; test mode is unavailable in this mode.
+
+            config SNOWGLOBE_WEATHER_DISABLED
+                bool "Disabled (no weather fetch, built-in default weather)"
+                help
+                    Turn the weather feature off completely: no provider is
+                    registered, no weather requests are made and the globe
+                    uses the built-in default weather (clear, 12 C). Test
+                    mode is unavailable in this mode.
+        endchoice
+
+        config SNOWGLOBE_TEXT_CLICK_PLAY
+            bool "Single click starts the text overlay (HUD hidden)"
+            default y
+            help
+                When enabled, a short TouchKey press while the HUD is hidden
+                starts / replays the text overlay drawn on top of the 3D
+                scene (if the selected text resource is empty, the press
+                falls back to cycling the active model's gallery images).
+                When disabled, the short press only cycles the active
+                model's gallery images (standee).
+
+        config SNOWGLOBE_DOG_TOUCH
+            bool "Dog model: short TouchKey press calls / pets the dog"
+            depends on SNOWGLOBE_MODEL_DOG
+            default y
+            help
+                When the active diorama model is the dog and no text script
+                is playing, a short TouchKey press calls the dog (look at the
+                viewer, wag, peek out of the doghouse). Long press still
+                opens the HUD.
+
+        config SNOWGLOBE_DOG_BUBBLE
+            bool "Dog model: emotion bubble above the dog"
+            depends on SNOWGLOBE_MODEL_DOG
+            default y
+            help
+                Draw a small 2D emotion/speech bubble (heart, note, "!",
+                "?", Zzz, ...) anchored above the dog's head, projected from
+                the 3D scene. Disable to save a little render time.
+
+        config SNOWGLOBE_FEATURE_TIMED_TEXT
+            bool "Timed text messages (configure on the web page)"
+            default y
+            help
+                Periodically show a one-line banner of user-configured text
+                over the scene. Messages, the interval (minutes) and the
+                display duration (seconds) are stored in NVS and edited from
+                the web portal "定时文字" module or the Python CLI
+                (tools/snowglobe_cli.py timed-text ...).
+
+
+        config SNOWGLOBE_FEATURE_TIME
+            bool "Time (SNTP clock sync, HUD clock, automatic time of day)"
+            default y
+            help
+                Enable the time feature: the device syncs the clock with SNTP
+                (HTTP Date fallback), the HUD shows the city's local time, and
+                the globe picks dawn/day/dusk/night from the local time and
+                the sunrise/sunset of the weather report. When disabled the
+                clock sync is skipped, the HUD hides the clock, and the globe
+                stays at the fixed time of day selected below. The serial
+                command "time <slot>" still switches the time of day manually.
+                Disabling Time also hides Test mode (it demos time slots).
+
+        choice SNOWGLOBE_FIXED_TIME_SLOT
+            prompt "Fixed time of day when Time is disabled"
+            depends on !SNOWGLOBE_FEATURE_TIME
+            default SNOWGLOBE_FIXED_TIME_DAY
+            help
+                Time-of-day look used by the globe while the Time feature is
+                disabled.
+
+            config SNOWGLOBE_FIXED_TIME_DAWN
+                bool "Dawn"
+            config SNOWGLOBE_FIXED_TIME_DAY
+                bool "Day"
+            config SNOWGLOBE_FIXED_TIME_DUSK
+                bool "Dusk"
+            config SNOWGLOBE_FIXED_TIME_NIGHT
+                bool "Night"
+        endchoice
+
+        config SNOWGLOBE_FEATURE_PROVISION
+            bool "Wi-Fi provisioning (SoftAP portal, white URL screen)"
+            default y
+            depends on SNOWGLOBE_FEATURE_WEATHER || SNOWGLOBE_FEATURE_TIME
+            help
+                Enable Wi-Fi provisioning: when the device has no usable
+                saved Wi-Fi, it shows the white provisioning screen with the
+                portal URL, starts the SnowGlobe-Setup SoftAP with captive
+                DNS and the /api/scan|provision|reprovision portal routes.
+                Only available when Weather or Time is enabled: with
+                Snow-only / Weather disabled and Time disabled nothing needs
+                Wi-Fi, so provisioning is hidden and forced off, the device
+                boots straight into the main scene without a provisioning
+                screen or SoftAP.
+
+    endmenu
+
+    menu "Power and backlight"
+        config SNOWGLOBE_BACKLIGHT_LOW_BATTERY_PCT
+            int "Battery percent below which the backlight dims to 30%"
+            range 1 100
+            default 25
+            help
+                When the measured battery state of charge drops below this
+                percentage, the LCD backlight target brightness is reduced to
+                30% (smoothly dimmed). At or above the threshold the backlight
+                runs at 100%. Boards without battery sensing always use 100%.
+                The backlight is off while the device boots and fades in
+                gradually once the first frame is ready.
+
+        config SNOWGLOBE_STANDBY_MODE
+            bool "Standby mode: power off after 10 min without touch"
+            default n
+            help
+                When enabled, after 10 minutes with no TouchKey activity the
+                device turns the screen/backlight off and enters deep sleep
+                ("power off"). The GPIO6 TouchKey is configured as the deep
+                sleep wake-up source: touching it wakes the chip, which
+                reboots and fades the backlight in again. Disabled by default.
+    endmenu
+
+    config SNOWGLOBE_TEST_MODE
+        bool "Test mode: demo cities, weather types and time slots"
+        depends on SNOWGLOBE_FEATURE_WEATHER
+        depends on SNOWGLOBE_FEATURE_TIME
+        default n
+        help
+            Boot straight into the snow globe with 8 built-in demo cities
+            covering different weather types (clear, cloudy, overcast, fog,
+            snow, heavy snow, rain, thunder) and all time slots (dawn, day,
+            dusk, night), without requiring Wi-Fi or network data. TouchKey
+            long press 0.8 s opens the HUD, short press switches city, and
+            the selected city's weather and time slot drive the globe.
+
+            Only available when both the Weather and Time features are
+            enabled: test mode demos weather types and time slots, so a build
+            with no network-requiring feature, Weather disabled / Snow-only,
+            or Time disabled has nothing to demo and this option is hidden
+            and forced off there.
+
+    if SNOWGLOBE_TEST_MODE
+        choice SNOWGLOBE_TEST_SEASON
+            prompt "Test-mode season"
+            default SNOWGLOBE_TEST_SEASON_WINTER
+            help
+                Season shown when test mode starts. The season is a compile
+                time choice of this application: spring, summer, autumn or
+                winter. Winter matches the normal boot default; the serial
+                command 'season <name>' still switches season at runtime.
+
+            config SNOWGLOBE_TEST_SEASON_SPRING
+                bool "Spring"
+            config SNOWGLOBE_TEST_SEASON_SUMMER
+                bool "Summer"
+            config SNOWGLOBE_TEST_SEASON_AUTUMN
+                bool "Autumn"
+            config SNOWGLOBE_TEST_SEASON_WINTER
+                bool "Winter (default)"
+        endchoice
+    endif
+
+
+endmenu
+
+# Resources (standee .sst models, text / timed-text JSON scripts) live in the
+# littlefs partition built from ./data and are managed from the web portal.

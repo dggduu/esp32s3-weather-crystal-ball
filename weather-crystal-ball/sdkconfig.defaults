@@ -1,0 +1,113 @@
+# ESP32-S3 minimal board (8 MB flash, 8 MB octal PSRAM assumed) +
+# 360x360 ST77916 QSPI screen + ShapoGFX snowglobe + GPIO6 TouchKey.
+# Delete sdkconfig and rebuild (idf.py reconfigure / build) after editing.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# Resources (standee .sst models, text / timed-text JSON scripts) live in the
+# littlefs partition (mounted at /littlefs, image built from ./data) and are
+# managed / selected from the web portal or tools/snowglobe_cli.py.
+CONFIG_LITTLEFS_OBJ_NAME_LEN=64
+CONFIG_LITTLEFS_USE_MTIME=y
+CONFIG_LITTLEFS_MTIME_USE_SECONDS=y
+
+# PSRAM: required by the snowglobe scene (season textures, overlays, HUD).
+# N16R8 / N8R8 mini boards use 8 MB Octal PSRAM. If your board carries quad
+# PSRAM (e.g. N8R2), switch to CONFIG_SPIRAM_MODE_QUAD=y and a matching size.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# CPU and caches
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# Rendering loop performance (snowglobe baking + per-frame drawing)
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_FREERTOS_HZ=1000
+
+# Main task stack (snowglobe init/baking + printf), and disable task WDT since
+# both cores draw continuously.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=24576
+CONFIG_ESP_TASK_WDT_INIT=n
+
+# ShapoGFX PIE SIMD kernels must not run on LP SRAM task stacks:
+# keep RTC FAST RAM out of the system heap.
+# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set
+
+# Console (logs)
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
+
+# Networking: AP/STA provisioning, mDNS, HTTPS Open-Meteo, Aliyun SNTP.
+CONFIG_ESP_WIFI_ENABLED=y
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=y
+# mbedTLS buffers in PSRAM; internal RAM is needed for Wi-Fi and LCD DMA strips.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y
+CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=n
+# SNTP + HTTP Date fallback + weather HTTPS + httpd + mDNS + captive DNS run
+# concurrently; keep headroom above the default 10 sockets.
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SNTP_MAX_SERVERS=2
+CONFIG_LWIP_SNTP_STARTUP_DELAY=n
+CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
+# SNTP callback / DNS callbacks run on the lwIP tcpip task; keep its stack
+# roomy enough for the small callback work.
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
+# IPv4-only network: avoids AAAA lookups on IPv6-less netifs and saves RAM.
+CONFIG_LWIP_IPV6=n
+CONFIG_I2C_SUPPRESS_DEPRECATE_WARN=y
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+
+# ShapoGFX: skeletal rig for the provisioning whale scene.
+CONFIG_SHAPOGFX2D_RIG=y
+CONFIG_SHAPOGFX2D_ANTIALIAS=y
+
+# ShapoGFX: 3D snowglobe, RGB565_SWAPPED only (reduces code size).
+CONFIG_SHAPOGFX3D_SHADER=y
+# Skinning is needed by the animated dog model (rig::Instance).
+CONFIG_SHAPOGFX3D_SKIN=y
+CONFIG_SHAPOGFX_FORMAT_GRAY1=n
+CONFIG_SHAPOGFX_FORMAT_RGB444=n
+# ShapoGFX 1.32.0: environment maps are equirectangular by default. This app
+# only uses environment light (no MaterialFlags::ENV_MAP textures), so the
+# legacy disc projection is left disabled.
+# CONFIG_SHAPOGFX3D_ENV_MAP_DISC is not set
+
+# Keep floating-point build (S3 has FPU; fixed-point vertex stage is slower),
+# and disable PIE SIMD span kernels (they reset with DoubleException on board).
+# CONFIG_SHAPOGFX_PIE is not set
+
+# espressif/mpu6050 1.2.1 still uses the legacy driver/i2c.h API (EOL warning);
+# the IMU device layer hides it behind ImuDevice so LSM6DS3TR-C can be swapped in.
+CONFIG_I2C_SUPPRESS_DEPRECATE_WARN=y
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+
+# Prefer PSRAM for Wi-Fi/LWIP buffers and mDNS task/memory so internal RAM
+# stays free for the LCD DMA strip buffers, TLS, and Wi-Fi hardware buffers.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
+
+# Keep default INFO verbosity at runtime. Do NOT enable lwIP / Wi-Fi / esp-tls
+# DEBUG logs by default: over the 115200 UART the console writes starve SNTP
+# and TLS handshakes. LOG_MAXIMUM_LEVEL_DEBUG still allows raising a tag at
+# runtime with esp_log_level_set() when diagnosing.
+# CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT is not set
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
+CONFIG_LOG_MAXIMUM_LEVEL=4
+
+# Software AES: hardware AES needs internal DMA bounce buffers/descriptors,
+# which fail during HTTPS handshakes when internal DMA RAM is fragmented.
+# At 240 MHz software AES is sufficient for periodic Open-Meteo requests.
+# CONFIG_MBEDTLS_HARDWARE_AES is not set

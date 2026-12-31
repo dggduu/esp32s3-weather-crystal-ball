@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雪景球 · mDNS 配网</title>
+<style>
+:root{--el-color-primary:#409eff;--el-color-primary-light:#ecf5ff;--el-color-success:#67c23a;--el-color-warning:#e6a23c;--el-color-danger:#f56c6c;--el-text-primary:#303133;--el-text-regular:#606266;--el-text-secondary:#909399;--el-border:#dcdfe6;--el-border-light:#ebeef5;--el-fill:#f5f7fa;--el-bg:#ffffff;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--el-fill);color:var(--el-text-primary);font-family:"Helvetica Neue",Helvetica,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;font-size:14px;line-height:1.5}
+.wrap{max-width:560px;margin:0 auto;padding:20px 14px 40px}
+.header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.header h1{font-size:20px;font-weight:600;margin:0;letter-spacing:.5px}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 9px;border-radius:10px;background:var(--el-color-primary-light);color:var(--el-color-primary);border:1px solid #d9ecff}
+.badge.ok{background:#f0f9eb;color:var(--el-color-success);border-color:#e1f3d8}
+.badge.warn{background:#fdf6ec;color:var(--el-color-warning);border-color:#faecd8}
+.card{background:var(--el-bg);border:1px solid var(--el-border-light);border-radius:4px;box-shadow:0 2px 12px 0 rgba(0,0,0,.06);margin-bottom:16px;overflow:hidden}
+.card-head{padding:14px 18px 0;font-size:15px;font-weight:600;color:var(--el-text-primary)}
+.card-body{padding:14px 18px 18px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;color:var(--el-text-regular)}
+.kv b{color:var(--el-text-primary);font-weight:500;font-family:ui-monospace,Menlo,Consolas,monospace}
+.tip{color:var(--el-text-secondary);font-size:12px;margin:8px 0 0}
+.form-item{margin-bottom:14px}
+.label{display:block;margin-bottom:6px;color:var(--el-text-regular)}
+.input{width:100%;height:36px;padding:0 11px;border:1px solid var(--el-border);border-radius:4px;outline:none;font-size:14px;color:var(--el-text-primary);transition:.2s;background:#fff}
+.input:focus{border-color:var(--el-color-primary);box-shadow:0 0 0 2px rgba(64,158,255,.14)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border-radius:4px;border:1px solid var(--el-border);background:#fff;color:var(--el-text-regular);font-size:14px;cursor:pointer;transition:.15s;white-space:nowrap}
+.btn:hover{color:var(--el-color-primary);border-color:#c6e2ff;background:var(--el-color-primary-light)}
+.btn.primary{background:var(--el-color-primary);border-color:var(--el-color-primary);color:#fff}
+.btn.primary:hover{background:#66b1ff;border-color:#66b1ff;color:#fff}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.block{width:100%}
+.row{display:flex;gap:10px;align-items:center}
+.wifi-list{border:1px solid var(--el-border-light);border-radius:4px;max-height:210px;overflow:auto;margin-bottom:14px;background:#fff}
+.wifi-item{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-bottom:1px solid var(--el-border-light);cursor:pointer}
+.wifi-item:last-child{border-bottom:none}
+.wifi-item:hover{background:var(--el-color-primary-light)}
+.wifi-item.sel{background:var(--el-color-primary-light);color:var(--el-color-primary)}
+.wifi-item .rssi{color:var(--el-text-secondary);font-size:12px}
+.alert{padding:10px 12px;border-radius:4px;font-size:13px;margin-top:12px;display:none}
+.alert.show{display:block}
+.alert.ok{background:#f0f9eb;border:1px solid #e1f3d8;color:#529b2e}
+.alert.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
+.alert.info{background:var(--el-color-primary-light);border:1px solid #d9ecff;color:#337ecc}
+.bar{height:4px;background:var(--el-border-light);border-radius:2px;overflow:hidden;margin-top:10px;display:none}
+.bar.show{display:block}
+.bar>i{display:block;height:100%;width:35%;background:var(--el-color-primary);animation:slide 1.2s ease-in-out infinite}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.small{font-size:12px;color:var(--el-text-secondary)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>雪景球 · mDNS 配网</h1>
+    <span id="modeBadge" class="badge">AP 配网模式</span>
+  </div>
+
+  <div class="card">
+    <div class="card-head">设备热点与 mDNS</div>
+    <div class="card-body">
+      <div class="kv"><span>热点名称 (SSID)</span><b id="apSsid">SnowGlobe-Setup</b></div>
+      <div class="kv"><span>mDNS 主机名</span><b id="mdnsHost">http://snowglobe.local</b></div>
+      <div class="kv"><span>AP 网关地址</span><b id="apIp">http://192.168.7.1</b></div>
+      <p class="tip">请先连接设备热点，再打开上面的 mDNS 地址或网关地址完成配网。配网成功后设备将切换到 Station 模式并在新的局域网地址继续提供 mDNS 页面。</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">连接 Wi-Fi</div>
+    <div class="card-body">
+      <div class="row" style="margin-bottom:10px">
+        <button id="scanBtn" class="btn" type="button">扫描附近 Wi-Fi</button>
+        <span id="scanTip" class="small">或直接填写名称</span>
+      </div>
+      <div id="wifiList" class="wifi-list" style="display:none"></div>
+      <div class="form-item">
+        <label class="label" for="ssid">Wi-Fi 名称 (SSID)</label>
+        <input id="ssid" class="input" autocomplete="off" maxlength="31" placeholder="输入或从上方选择 Wi-Fi">
+      </div>
+      <div class="form-item">
+        <label class="label" for="password">Wi-Fi 密码</label>
+        <input id="password" class="input" type="password" autocomplete="off" maxlength="63" placeholder="开放网络可留空">
+      </div>
+      <button id="connectBtn" class="btn primary block" type="button">连接并配网</button>
+      <div id="bar" class="bar"><i></i></div>
+      <div id="msg" class="alert"></div>
+    </div>
+  </div>
+  <p class="small" style="text-align:center">mDNS: <span class="mono">snowglobe.local</span> · HTTP 80 · ESP32-S3</p>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let statusData = null;
+function setMsg(text, cls){ const m=$('msg'); m.className='alert show '+(cls||'info'); m.textContent=text; }
+function clearMsg(){ $('msg').className='alert'; }
+function updateStatus(s){
+  statusData = s;
+  if(s.hostname) $('mdnsHost').textContent = 'http://' + s.hostname + '.local';
+  if(s.apSsid) $('apSsid').textContent = s.apSsid;
+  const badge=$('modeBadge');
+  if(s.provisioned){
+    badge.className='badge ok'; badge.textContent='配网成功 · Station 模式';
+    $('bar').className='bar';
+    setMsg('配网成功！设备已连接到 '+s.ssid+'，IP '+s.ip+'。现在可以访问 http://'+(s.hostname||'snowglobe')+'.local 管理城市与天气。','ok');
+    $('connectBtn').disabled = true;
+  }else if(s.connecting){
+    badge.className='badge warn'; badge.textContent='正在连接 Wi-Fi…';
+    $('bar').className='bar show';
+    setMsg('正在连接 '+ (s.ssid||'') + '，请稍候（最多约 15 秒）…','info');
+  }else{
+    badge.className='badge'; badge.textContent='AP 配网模式';
+    $('bar').className='bar';
+    if(s.lastError) setMsg('配网失败：'+s.lastError,'err');
+  }
+  if(s.ip && !s.provisioned) $('apIp').textContent='http://'+s.ip;
+}
+async function pollStatus(){
+  try{
+    const r=await fetch('/api/status',{cache:'no-store'});
+    if(r.ok) updateStatus(await r.json());
+  }catch(e){}
+}
+setInterval(pollStatus, 1500);
+pollStatus();
+
+$('scanBtn').onclick = async () => {
+  const btn=$('scanBtn'); btn.disabled=true; $('scanTip').textContent='扫描中…';
+  try{
+    const r=await fetch('/api/scan',{cache:'no-store'});
+    const j=await r.json();
+    const list=$('wifiList'); list.innerHTML='';
+    if(!j.ok){ $('scanTip').textContent = j.error || '扫描失败'; return; }
+    $('scanTip').textContent = '找到 '+j.networks.length+' 个网络，点击选择';
+    if(j.networks.length){ list.style.display='block'; }
+    j.networks.forEach(n=>{
+      const el=document.createElement('div'); el.className='wifi-item';
+      const name=document.createElement('span'); name.textContent=n.ssid;
+      const rssi=document.createElement('span'); rssi.className='rssi';
+      rssi.textContent=(n.rssi>=-60?'强 ':n.rssi>=-75?'中 ':'弱 ')+n.rssi+' dBm'+(n.auth?' · 加密':' · 开放');
+      el.appendChild(name); el.appendChild(rssi);
+      el.onclick=()=>{ $('ssid').value=n.ssid; $('password').focus();
+        document.querySelectorAll('.wifi-item').forEach(x=>x.classList.remove('sel')); el.classList.add('sel'); };
+      list.appendChild(el);
+    });
+  }catch(e){ $('scanTip').textContent='扫描请求失败'; }
+  finally{ btn.disabled=false; }
+};
+
+$('connectBtn').onclick = async () => {
+  const ssid=$('ssid').value.trim();
+  const password=$('password').value;
+  if(!ssid){ setMsg('请输入 Wi-Fi 名称','err'); return; }
+  const btn=$('connectBtn'); btn.disabled=true; clearMsg();
+  try{
+    const r=await fetch('/api/provision',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ssid:ssid,password:password})});
+    const j=await r.json();
+    if(!j.ok){ setMsg(j.error||'提交失败','err'); btn.disabled=false; return; }
+    $('bar').className='bar show'; setMsg('已提交，正在连接 '+ssid+'…','info');
+  }catch(e){ setMsg('请求失败，请检查连接','err'); btn.disabled=false; }
+};
+</script>
+</body>
+</html>

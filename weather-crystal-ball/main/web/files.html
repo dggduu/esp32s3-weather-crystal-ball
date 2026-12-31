@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型与文件</title>
+<style>
+:root{--p:#409eff;--pl:#ecf5ff;--ok:#67c23a;--danger:#f56c6c;--warn:#e6a23c;--t1:#303133;--t2:#606266;--t3:#909399;--bd:#dcdfe6;--bl:#ebeef5;--fill:#f5f7fa;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fill);color:var(--t1);font-family:"Helvetica Neue",Helvetica,"PingFang SC","Microsoft YaHei",Arial,sans-serif;font-size:14px;line-height:1.5}
+.wrap{max-width:900px;margin:0 auto;padding:18px 14px 40px}
+.card{background:#fff;border:1px solid var(--bl);border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.06);margin-bottom:16px;overflow:hidden}
+.head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid var(--bl);flex-wrap:wrap}
+.head h2{margin:0;font-size:16px}
+.body{padding:14px 18px 18px}
+.muted{color:var(--t3);font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border-radius:4px;border:1px solid var(--bd);background:#fff;color:var(--t2);font-size:12px;cursor:pointer;white-space:nowrap}
+.btn:hover{color:var(--p);border-color:#c6e2ff;background:var(--pl)}
+.btn.primary{background:var(--p);border-color:var(--p);color:#fff}
+.btn.primary:hover{opacity:.9;color:#fff}
+.btn.danger{color:var(--danger);border-color:#fbc4c4;background:#fef0f0}
+.btn.danger:hover{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.active{background:var(--ok);border-color:var(--ok);color:#fff;cursor:default}
+.btn.small{height:24px;padding:0 8px;font-size:12px}
+.models{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.mcard{border:1px solid var(--bl);border-radius:6px;padding:10px 12px;cursor:pointer;background:#fff;transition:.15s}
+.mcard:hover{border-color:#c6e2ff;background:var(--pl)}
+.mcard.active{border-color:var(--ok);background:#f0f9eb}
+.mcard .name{font-weight:600}
+.mcard .id{color:var(--t3);font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace}
+.mcard .tag{float:right;font-size:11px;color:var(--ok)}
+.list{border:1px solid var(--bl);border-radius:4px;overflow:hidden}
+.item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--bl);flex-wrap:wrap}
+.item:last-child{border-bottom:0}
+.item .title{font-weight:500;word-break:break-all}
+.item .sub{color:var(--t3);font-size:12px;word-break:break-all}
+.item.active{background:#f0f9eb}
+.empty{padding:14px;color:var(--t3);font-size:13px;text-align:center}
+.bar{height:8px;background:var(--bl);border-radius:4px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--p)}
+.crumb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.crumb span{padding:2px 6px;border-radius:4px;background:var(--pl);cursor:pointer;color:var(--p)}
+.file{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--bl);flex-wrap:wrap}
+.file:last-child{border-bottom:0}
+.file .fname{display:flex;align-items:center;gap:8px;min-width:0;word-break:break-all}
+.file .ico{width:20px;text-align:center}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:40;padding:9px 16px;border-radius:4px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.12);display:none;max-width:90vw}
+.toast.show{display:block}
+.toast.ok{background:#f0f9eb;border:1px solid #e1f3d8;color:#529b2e}
+.toast.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head"><h2>当前模型</h2>
+      <div class="row">
+        <span class="muted" id="modelHint">模型来自 littlefs /model/*.json，点击切换立即生效</span>
+        <input id="modelFile" type="file" accept=".json" multiple style="display:none">
+        <button class="btn primary" type="button" onclick="document.getElementById('modelFile').click()">上传模型清单</button>
+      </div>
+    </div>
+    <div class="body"><div class="models" id="models"></div>
+      <div class="muted" style="margin-top:8px">在 /model/ 下添加 &lt;id&gt;.json（house/dog/tree/standee，可选 {"title":"显示名"}）即可启用对应模型；删除文件即移除。</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <h2>立牌模型资源（/standee/*.sst）</h2>
+      <div class="row">
+        <input id="standeeFile" type="file" accept=".sst" multiple style="display:none">
+        <button class="btn primary" type="button" onclick="document.getElementById('standeeFile').click()">上传 .sst</button>
+      </div>
+    </div>
+    <div class="body"><div class="list" id="standeeList"></div>
+      <div class="muted" style="margin-top:8px">使用 tools/img2standee.py 或 tools/img2standee_batch.py 生成 .sst 文件；上传后点击“使用”即可切换立牌图片。</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <h2>文字脚本资源（/text/*.json）</h2>
+      <div class="row">
+        <input id="textFile" type="file" accept=".json" multiple style="display:none">
+        <button class="btn primary" type="button" onclick="document.getElementById('textFile').click()">上传 .json</button>
+      </div>
+    </div>
+    <div class="body"><div class="list" id="textList"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <h2>定时文字资源（/timed_text/*.json）</h2>
+      <div class="row">
+        <input id="timedFile" type="file" accept=".json" multiple style="display:none">
+        <button class="btn primary" type="button" onclick="document.getElementById('timedFile').click()">上传 .json</button>
+      </div>
+    </div>
+    <div class="body"><div class="list" id="timedList"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <h2>LittleFS 文件管理</h2>
+      <span class="muted" id="storageInfo">--</span>
+    </div>
+    <div class="body">
+      <div class="bar"><i id="storageBar" style="width:0%"></i></div>
+      <div class="crumb" id="crumb"></div>
+      <div class="row" style="margin-bottom:10px">
+        <input id="anyFile" type="file" multiple style="display:none">
+        <button class="btn primary" type="button" onclick="document.getElementById('anyFile').click()">上传文件到当前目录</button>
+        <button class="btn" type="button" id="mkdirBtn">新建文件夹</button>
+        <button class="btn" type="button" id="upBtn">上一级</button>
+        <button class="btn" type="button" id="refreshBtn">刷新</button>
+      </div>
+      <div class="list" id="fileList"></div>
+      <div class="muted" style="margin-top:8px">所有文件保存在设备 littlefs 分区（/littlefs），上传会直接覆盖同名文件。</div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+let timer=0, curPath='/', resources=null;
+const MODEL_CN={house:'雪屋',dog:'小狗',tree:'四季树',standee:'立牌'};
+function toast(t,ok){const e=$('toast');e.className='toast show '+(ok?'ok':'err');e.textContent=t;clearTimeout(timer);timer=setTimeout(()=>e.className='toast',2400);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function api(path,opts){const r=await fetch(path,Object.assign({cache:'no-store'},opts||{}));const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;}
+function fmtSize(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1024*1024)return (n/1024).toFixed(1)+' KB';return (n/1024/1024).toFixed(2)+' MB';}
+async function uploadFile(path,file){
+  const r=await fetch('/api/files/upload?path='+encodeURIComponent(path),{method:'POST',body:file});
+  const j=await r.json(); if(!r.ok||j.ok===false) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+async function uploadMany(dir,files){
+  for(const f of files){ await uploadFile(dir.replace(/\/$/,'')+'/'+f.name, f); }
+}
+function renderModels(){
+  const box=$('models'); box.innerHTML='';
+  (resources.models||[]).forEach(m=>{
+    const d=document.createElement('div');
+    d.className='mcard'+(m.active?' active':'');
+    d.innerHTML='<div class="name">'+esc(m.title||MODEL_CN[m.id]||m.id)+(m.active?'<span class="tag">当前</span>':'')+'</div><div class="id">'+esc(m.id)+'</div>';
+    d.onclick=async()=>{ if(m.active) return; try{ await api('/api/resources/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'model',id:m.id})}); toast('已切换模型：'+(m.title||MODEL_CN[m.id]||m.id),true); setTimeout(load,300); }catch(e){ toast(e.message,false); } };
+    box.appendChild(d);
+  });
+}
+function renderStandee(){
+  const box=$('standeeList'); const s=resources.standee||{}; const files=s.files||[];
+  if(!files.length){ box.innerHTML='<div class="empty">暂无立牌资源，请上传 .sst 文件</div>'; return; }
+  box.innerHTML='';
+  files.forEach(f=>{
+    const it=document.createElement('div'); it.className='item'+(f.active?' active':'');
+    it.innerHTML='<div><div class="title">'+esc(f.name)+(f.active?' <span class="muted">· 当前</span>':'')+'</div><div class="sub">'+esc(f.file)+'</div></div>';
+    const row=document.createElement('div'); row.className='row';
+    const use=document.createElement('button'); use.className='btn small'+(f.active?' active':''); use.type='button'; use.textContent=f.active?'使用中':'使用';
+    use.onclick=async()=>{ if(f.active) return; try{ await api('/api/resources/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'standee',id:f.name})}); toast('已选择立牌：'+f.name,true); setTimeout(load,300); }catch(e){ toast(e.message,false); } };
+    const del=document.createElement('button'); del.className='btn small danger'; del.type='button'; del.textContent='删除';
+    del.onclick=async()=>{ if(!confirm('删除 '+f.file+' ？')) return; try{ await api('/api/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/standee/'+f.file})}); toast('已删除',true); setTimeout(load,400); }catch(e){ toast(e.message,false); } };
+    row.appendChild(use); row.appendChild(del); it.appendChild(row); box.appendChild(it);
+  });
+}
+function renderIdList(boxId, kind, list){
+  const box=$(boxId); const files=list.files||[];
+  if(!files.length){ box.innerHTML='<div class="empty">暂无资源文件</div>'; return; }
+  box.innerHTML='';
+  files.forEach(f=>{
+    const it=document.createElement('div'); it.className='item'+(f.active?' active':'');
+    it.innerHTML='<div><div class="title">'+esc(f.id)+(f.active?' <span class="muted">· 当前</span>':'')+'</div><div class="sub">/'+(kind==='text'?'text':'timed_text')+'/'+esc(f.id)+'.json</div></div>';
+    const row=document.createElement('div'); row.className='row';
+    const use=document.createElement('button'); use.className='btn small'+(f.active?' active':''); use.type='button'; use.textContent=f.active?'使用中':'使用';
+    use.onclick=async()=>{ if(f.active) return; try{ await api('/api/resources/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,id:f.id})}); toast('已选择：'+f.id,true); setTimeout(load,300); }catch(e){ toast(e.message,false); } };
+    const del=document.createElement('button'); del.className='btn small danger'; del.type='button'; del.textContent='删除';
+    del.onclick=async()=>{ if(!confirm('删除 '+f.id+'.json ？')) return; try{ await api('/api/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:'/'+kind+'/'+f.id+'.json'})}); toast('已删除',true); setTimeout(load,400); }catch(e){ toast(e.message,false); } };
+    row.appendChild(use); row.appendChild(del); it.appendChild(row); box.appendChild(it);
+  });
+}
+function renderCrumb(){
+  const c=$('crumb'); c.innerHTML='';
+  const root=document.createElement('span'); root.textContent='/'; root.onclick=()=>{curPath='/';loadFiles();}; c.appendChild(root);
+  const parts=curPath.split('/').filter(Boolean);
+  let acc='';
+  parts.forEach(p=>{
+    acc+='/'+p;
+    const s=document.createElement('span'); s.textContent=p; const target=acc;
+    s.onclick=()=>{curPath=target;loadFiles();}; c.appendChild(s);
+  });
+}
+async function loadFiles(){
+  renderCrumb();
+  try{
+    const j=await api('/api/files?path='+encodeURIComponent(curPath));
+    curPath=j.path||'/';
+    const box=$('fileList'); box.innerHTML='';
+    if(!(j.entries||[]).length){ box.innerHTML='<div class="empty">空目录</div>'; }
+    (j.entries||[]).forEach(e=>{
+      const d=document.createElement('div'); d.className='file';
+      const name=document.createElement('div'); name.className='fname';
+      name.innerHTML='<span class="ico">'+(e.dir?'📁':'📄')+'</span><span>'+esc(e.name)+'</span>'+(e.dir?'':'<span class="muted">'+fmtSize(e.size)+'</span>');
+      const row=document.createElement('div'); row.className='row';
+      if(e.dir){
+        const open=document.createElement('button'); open.className='btn small'; open.type='button'; open.textContent='打开';
+        open.onclick=()=>{curPath=e.path;loadFiles();}; row.appendChild(open);
+      }else{
+        const dl=document.createElement('button'); dl.className='btn small'; dl.type='button'; dl.textContent='下载';
+        dl.onclick=async()=>{ try{ const r=await fetch('/api/files/download?path='+encodeURIComponent(e.path)); if(!r.ok) throw new Error('HTTP '+r.status); const b=await r.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=e.name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }catch(err){ toast(err.message,false); } };
+        row.appendChild(dl);
+      }
+      const del=document.createElement('button'); del.className='btn small danger'; del.type='button'; del.textContent='删除';
+      del.onclick=async()=>{ if(!confirm('删除 '+e.path+' ？')) return; try{ await api('/api/files/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:e.path})}); toast('已删除',true); setTimeout(load,300); }catch(err){ toast(err.message,false); } };
+      row.appendChild(del);
+      d.appendChild(name); d.appendChild(row); box.appendChild(d);
+    });
+  }catch(e){ toast('读取目录失败：'+e.message,false); }
+}
+async function load(){
+  try{
+    const r=await api('/api/resources'); resources=r;
+    renderModels(); renderStandee();
+    renderIdList('textList','text',r.text||{});
+    renderIdList('timedList','timed_text',r.timed_text||{});
+    const st=r.storage||{};
+    $('storageInfo').textContent='已用 '+fmtSize(st.used)+' / '+fmtSize(st.total)+(st.mounted?'':'（未挂载）');
+    $('storageBar').style.width=st.total?Math.min(100,st.used*100/st.total)+'%':'0%';
+  }catch(e){ toast('读取资源失败：'+e.message,false); }
+  await loadFiles();
+}
+$('modelFile').onchange=async ev=>{ const fs=[...ev.target.files]; ev.target.value=''; if(!fs.length) return; try{ await uploadMany('/model',fs); toast('已上传 '+fs.length+' 个模型清单',true); setTimeout(load,500); }catch(e){ toast('上传失败：'+e.message,false); } };
+$('standeeFile').onchange=async ev=>{ const fs=[...ev.target.files]; ev.target.value=''; if(!fs.length) return; try{ await uploadMany('/standee',fs); toast('已上传 '+fs.length+' 个立牌文件',true); setTimeout(load,500); }catch(e){ toast('上传失败：'+e.message,false); } };
+$('textFile').onchange=async ev=>{ const fs=[...ev.target.files]; ev.target.value=''; if(!fs.length) return; try{ await uploadMany('/text',fs); toast('已上传 '+fs.length+' 个文字脚本',true); setTimeout(load,400); }catch(e){ toast('上传失败：'+e.message,false); } };
+$('timedFile').onchange=async ev=>{ const fs=[...ev.target.files]; ev.target.value=''; if(!fs.length) return; try{ await uploadMany('/timed_text',fs); toast('已上传 '+fs.length+' 个定时文字资源',true); setTimeout(load,400); }catch(e){ toast('上传失败：'+e.message,false); } };
+$('anyFile').onchange=async ev=>{ const fs=[...ev.target.files]; ev.target.value=''; if(!fs.length) return; try{ await uploadMany(curPath,fs); toast('已上传 '+fs.length+' 个文件',true); setTimeout(load,300); }catch(e){ toast('上传失败：'+e.message,false); } };
+$('mkdirBtn').onclick=async()=>{ const name=prompt('新文件夹名称：'); if(!name) return; try{ await api('/api/files/mkdir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:(curPath==='/'?'':curPath)+'/'+name})}); toast('已创建',true); loadFiles(); }catch(e){ toast(e.message,false); } };
+$('upBtn').onclick=()=>{ if(curPath==='/') return; const p=curPath.split('/').filter(Boolean); p.pop(); curPath='/'+p.join('/'); loadFiles(); };
+$('refreshBtn').onclick=()=>load();
+load();
+</script>
+</body>
+</html>

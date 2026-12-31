@@ -1,0 +1,41 @@
+{% extends "!layout.html" %}
+{# Quick links to the repository and the live demos under the search box.
+   The demos are pages of the sgfx-examples repository. #}
+{% block sidebartitle %}
+{{ super() }}
+<div class="project-links">
+  <a href="https://github.com/shapoco/shapo-gfx">GitHub</a> |
+  <a href="https://shapoco.github.io/sgfx-examples/demo2d/">demo2d</a> |
+  <a href="https://shapoco.github.io/sgfx-examples/demo3d/">demo3d</a>
+</div>
+{% endblock %}
+{% block extrahead %}
+{{ super() }}
+{# The favicon itself comes from html_favicon in conf.py #}
+<link rel="apple-touch-icon" href="{{ pathto('', 1) }}../image/apple-touch-icon.png">
+{# OGP / X card. pageurl comes from html_baseurl in conf.py. #}
+<meta property="og:type" content="{{ 'website' if pagename == root_doc else 'article' }}">
+<meta property="og:site_name" content="{{ docstitle|e }}">
+<meta property="og:title" content="{{ title|striptags|e }}{% if pagename != root_doc %} - ShapoGFX{% endif %}">
+<meta property="og:description" content="2D/3D graphics libraries for embedded systems.">
+<meta property="og:url" content="{{ pageurl }}">
+<meta property="og:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<meta property="og:image:width" content="800">
+<meta property="og:image:height" content="450">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://shapoco.github.io/shapo-gfx/image/ogp.png">
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-KJ53WNQ22G"></script>
+<script>
+  var remoteHost = window.location.hostname;
+  if (remoteHost == "localhost") {
+    console.log(`Google Analytics disabled on: '${remoteHost}'`);
+  }
+  else {
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-KJ53WNQ22G');
+  }
+</script>
+{% endblock %}

@@ -1,0 +1,54 @@
+{
+  "id": "default",
+  "title": "Default Text",
+  "lines": [
+    {
+      "text": "雪落无声，灯火可亲",
+      "durationMs": 4600,
+      "in": "typewriter",
+      "out": "fade",
+      "pos": "center",
+      "x": 180,
+      "y": 180,
+      "font": 0,
+      "color": "#ffffff",
+      "shadow": true
+    },
+    {
+      "text": "透明渐显的第二行文字",
+      "durationMs": 4200,
+      "in": "fade",
+      "out": "fade",
+      "pos": "upper",
+      "x": 180,
+      "y": 110,
+      "font": 0,
+      "color": "#bfe3ff",
+      "shadow": true
+    },
+    {
+      "text": "符文解码 RUNE DECODE",
+      "durationMs": 4600,
+      "in": "rune",
+      "out": "fade",
+      "pos": "center",
+      "x": 180,
+      "y": 180,
+      "font": 0,
+      "color": "#ffe6a8",
+      "shadow": true
+    },
+    {
+      "text": "像水波一样浮起，又慢慢消失",
+      "durationMs": 5200,
+      "in": "ripple",
+      "out": "ripple",
+      "pos": "lower",
+      "x": 180,
+      "y": 260,
+      "font": 0,
+      "color": "#ffffff",
+      "shadow": true
+    }
+  ]
+}
