@@ -1,4 +1,4 @@
-set(MAIN_SRCS "test_bat.c" "app_main.c")
+set(MAIN_SRCS "app_main.c")
 
 if(CONFIG_TEST_WIFI)
     list(APPEND MAIN_SRCS "test_wifi.c")

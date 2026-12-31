@@ -149,7 +149,7 @@ void app_main(void)
     printf("  WIFI  (antenna scan)    : %s\n", result_str(r_wifi));
 #endif
 #if CONFIG_TEST_TOUCH
-    printf("  TOUCH (GPIO%d touchkey)  : %s\n", CONFIG_TEST_TOUCH_CHANNEL, result_str(r_touch));
+    printf("  TOUCH (CH%d touchkey)    : %s\n", CONFIG_TEST_TOUCH_CHANNEL, result_str(r_touch));
 #endif
 #if CONFIG_TEST_BAT
     printf("  BAT   (GPIO4 ADC 1:1)   : %s\n", result_str(r_bat));

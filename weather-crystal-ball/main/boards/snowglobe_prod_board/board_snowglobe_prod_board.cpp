@@ -64,7 +64,7 @@ constexpr int64_t LOG_INTERVAL_US = 5000000;
 constexpr int64_t BATTERY_POLL_INTERVAL_US = 2000000;
 constexpr float BACKLIGHT_FADE_SECONDS = 0.8f; // 0 -> 100% fade-in time
 constexpr int BACKLIGHT_LOW_BATTERY_PCT = 30;  // dimmed target below threshold
-constexpr int64_t STANDBY_IDLE_TIMEOUT_US = 1LL * 20LL * 1000000LL;
+constexpr int64_t STANDBY_IDLE_TIMEOUT_US = 10LL * 60LL * 1000000LL;
 constexpr float STANDBY_FADE_SECONDS =
     2.0f; // 100% -> 0% backlight fade-out before sleep
 
@@ -303,6 +303,18 @@ private:
     return true;
   }
 
+  // 100 Hz IMU sampling task: the render loop only runs at ~12-20 fps, which
+  // would alias hand-shake acceleration peaks away (the gesture detector in
+  // app::updatePerturb() drains every sample this task publishes).
+  static void imuTaskFn(void *arg) {
+    auto *self = static_cast<SnowglobeProdBoard *>(arg);
+    TickType_t last = xTaskGetTickCount();
+    for (;;) {
+      self->pollImu();
+      vTaskDelayUntil(&last, pdMS_TO_TICKS(10));
+    }
+  }
+
   void pollImu() {
     if (!imuReady_)
       return;
@@ -431,6 +443,7 @@ private:
   uint32_t outUs_[2] = {0, 0};
   TaskHandle_t mainTask_ = nullptr;
   TaskHandle_t workerTask_ = nullptr;
+  TaskHandle_t imuTask_ = nullptr;
   esp_lcd_panel_handle_t panel_ = nullptr;
   adc_oneshot_unit_handle_t batAdc_ = nullptr;
   adc_cali_handle_t batCali_ = nullptr;
@@ -469,6 +482,7 @@ void SnowglobeProdBoard::run(const App &app) {
     kcfg.debounce_inactive = BOARD_KEY_DEBOUNCE_INACTIVE;
     kcfg.long_ms = BOARD_KEY_LONG_MS;
     kcfg.long3s_ms = BOARD_KEY_LONG3S_MS;
+    kcfg.short_ms = BOARD_KEY_SHORT_MS;
     if (!key_->init(kcfg)) {
       std::printf("board: key '%s' init failed; key input disabled\n",
                   key_->name());
@@ -544,9 +558,18 @@ void SnowglobeProdBoard::run(const App &app) {
   drawUs_[0] = drawUs_[1] = 0;
   outUs_[0] = outUs_[1] = 0;
 
+  // Start the IMU sampler after app::setup() so the app side is ready. Falls
+  // back to polling from the frame loop when the task cannot be created.
+  if (imuReady_ &&
+      xTaskCreate(imuTaskFn, "imu", 4096, this, 3, &imuTask_) != pdPASS) {
+    imuTask_ = nullptr;
+    std::printf("board: IMU task not created, polling in the frame loop\n");
+  }
+
   const auto update = [&] {
     const int64_t t0 = esp_timer_get_time();
-    pollImu(); // publishes the latest sample via app::setImu() before update()
+    if (!imuTask_)
+      pollImu(); // fallback: publish a sample before app_.update()
     Input in = {};
     in.pointer = pollPointer();
     in.buttons = 0;

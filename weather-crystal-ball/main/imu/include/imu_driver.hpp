@@ -10,7 +10,7 @@
 
 #include <cstdint>
 
-#include "driver/i2c.h"
+#include "driver/i2c_master.h"
 #include "imu_types.hpp"
 
 namespace imu {
@@ -27,10 +27,10 @@ class ImuDriver {
   virtual bool read(Sample &out) = 0;
 };
 
-// Creates, probes and configures a driver at the given 7-bit I2C address.
+// Creates, probes and configures a driver on the given I2C device handle.
 // Returns nullptr when the chip is not present or initialization fails.
-using DriverFactory = ImuDriver *(*)(i2c_port_t port, uint8_t address,
-                                     const Config &config);
+using DriverFactory = ImuDriver *(*)(i2c_master_dev_handle_t dev,
+                                     uint8_t address, const Config &config);
 
 struct DriverDescriptor {
   const char *name;

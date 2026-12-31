@@ -3,8 +3,8 @@
 
 // MPU6050 driver descriptor (development board IMU).
 // Register with ImuDevice::add_driver(imu::mpu6050_driver()).
-// Wraps the added espressif/mpu6050 component and only exposes the common
-// LSM6DS3TR-C-compatible feature set.
+// Talks to the sensor registers directly over I2C (no external component
+// dependency) and only exposes the common LSM6DS3TR-C-compatible feature set.
 
 #include "imu_driver.hpp"
 

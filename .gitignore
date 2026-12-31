@@ -70,3 +70,7 @@ weather-crystal-ball/data/config/selection.conf
 
 # ---------- machine-specific build helpers ----------
 build.ps1
+
+img/
+.screenshots/
+touchkey-tune/.devcontainer/

@@ -1179,6 +1179,8 @@ class DogModelImpl : public Model {
     switch (e.type) {
       case DogEventType::Gentle: {
         // Gentle sway / petting: happy, squint, wag; roll over when lying.
+        // A dog inside the house peeks out first so the reaction is visible.
+        if (houseState_ == HouseState::Inside) peekOut();
         emotion_.set(DogMood::Happy, 0.55f + 0.35f * e.intensity, 0.30f);
         behavior_ = DogBehavior::Interaction;
         setBubble(1, "", 1.6f);
@@ -1192,13 +1194,16 @@ class DogModelImpl : public Model {
       }
       case DogEventType::Shake: {
         // Vigorous shake: startled, step back, bark, shake off the snow.
+        // A dog hidden inside the house peeks out first, otherwise the whole
+        // reaction would be invisible.
+        if (houseState_ == HouseState::Inside) peekOut();
         emotion_.set(DogMood::Startled, 0.65f + 0.35f * e.intensity, 0.45f);
         behavior_ = DogBehavior::Reaction;
         retreatT_ = 0.35f;
         retreatSpeed_ = 0.22f * (0.5f + 0.5f * e.intensity);
         setBubble(8, "", 1.5f);  // snowflake: shaking off snow, not "!"
         spawnSnowBits(5, 0.25f + 0.2f * e.intensity);
-        if (e.intensity > 0.6f) {
+        if (e.intensity > 0.5f) {
           startAct(Act::Bark, e.intensity, pri, true);
           queuedAct_ = Act::ShakeOff;
           queuedPriority_ = pri;

@@ -322,7 +322,9 @@ esp_err_t handleWeather(httpd_req_t *req) {
   char *buf = (char *)std::malloc(cap);
   if (!buf) return web::sendErrorJson(req, HTTPD_500, "out of memory");
   web::JsonBuf j(buf, cap);
-  j.add("{\"ok\":true,\"cityId\":\"%s\",\"weather\":", cityId);
+  j.add("{\"ok\":true,\"cityId\":\"");
+  j.addEscaped(cityId);
+  j.add("\",\"weather\":");
   weather::Report report;
   if (weather::cacheGet(cityId, report) && report.valid) {
     appendWeatherJson(j, &report);

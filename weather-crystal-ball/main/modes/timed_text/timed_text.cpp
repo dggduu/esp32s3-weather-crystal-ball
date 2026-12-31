@@ -102,8 +102,10 @@ void TimedText::sanitize(TimedTextConfig &c) const {
   if (c.count == 0) c.enabled = false;
 }
 
+// Builds the effective config (NVS override, else the active littlefs
+// resource) and installs it under the lock. NVS/littlefs I/O stays outside.
 void TimedText::load() {
-  cfg_ = TimedTextConfig{};
+  TimedTextConfig cfg{};
   bool loaded = false;
   nvs_handle_t h = 0;
   if (nvs_open(kNs, NVS_READONLY, &h) == ESP_OK) {
@@ -111,13 +113,13 @@ void TimedText::load() {
     size_t len = sizeof(blob);
     if (nvs_get_blob(h, kKey, &blob, &len) == ESP_OK && len >= 8 &&
         blob.magic == kMagic) {
-      cfg_.enabled = blob.enabled != 0;
-      cfg_.intervalMin = blob.intervalMin;
-      cfg_.durationSec = blob.durationSec;
-      cfg_.count = blob.count;
+      cfg.enabled = blob.enabled != 0;
+      cfg.intervalMin = blob.intervalMin;
+      cfg.durationSec = blob.durationSec;
+      cfg.count = blob.count;
       for (int i = 0; i < TIMED_TEXT_MAX_MESSAGES; i++) {
-        std::memcpy(cfg_.messages[i], blob.messages[i], TIMED_TEXT_MAX_BYTES);
-        cfg_.messages[i][TIMED_TEXT_MAX_BYTES - 1] = 0;
+        std::memcpy(cfg.messages[i], blob.messages[i], TIMED_TEXT_MAX_BYTES);
+        cfg.messages[i][TIMED_TEXT_MAX_BYTES - 1] = 0;
       }
       loaded = true;
     }
@@ -126,18 +128,25 @@ void TimedText::load() {
   if (!loaded) {
     // No saved config yet: defaults come from the active littlefs resource
     // (/timed_text/<id>.json selected in the web portal or via the CLI).
-    loadResourceDefaults(cfg_);
+    loadResourceDefaults(cfg);
   }
-  sanitize(cfg_);
+  sanitize(cfg);
+  lock();
+  cfg_ = cfg;
   sinceLast_ = 0.0f;
   nextIdx_ = 0;
   active_ = false;
   activeT_ = 0.0f;
   loaded_ = true;
+  unlock();
 }
 
 bool TimedText::init() {
-  if (!loaded_) load();
+  bool needLoad;
+  lock();
+  needLoad = !loaded_;
+  unlock();
+  if (needLoad) load();
   return true;
 }
 
@@ -150,17 +159,25 @@ bool TimedText::reloadFromResource() {
     if (nvs_erase_key(h, kKey) == ESP_OK) nvs_commit(h);
     nvs_close(h);
   }
-  loadResourceDefaults(cfg_);
-  sanitize(cfg_);
+  TimedTextConfig cfg{};
+  loadResourceDefaults(cfg);
+  sanitize(cfg);
+  lock();
+  cfg_ = cfg;
   sinceLast_ = 0.0f;
   nextIdx_ = 0;
   active_ = false;
   activeT_ = 0.0f;
   loaded_ = true;
+  unlock();
   return true;
 }
 
-void TimedText::get(TimedTextConfig &out) const { out = cfg_; }
+void TimedText::get(TimedTextConfig &out) const {
+  lock();
+  out = cfg_;
+  unlock();
+}
 
 bool TimedText::set(const TimedTextConfig &in) {
   TimedTextConfig c = in;
@@ -180,14 +197,18 @@ bool TimedText::set(const TimedTextConfig &in) {
   if (err == ESP_OK) nvs_commit(h);
   nvs_close(h);
   if (err != ESP_OK) return false;
+  lock();
   cfg_ = c;
   sinceLast_ = 0.0f;
   nextIdx_ = 0;
   active_ = false;
   activeT_ = 0.0f;
+  loaded_ = true;
+  unlock();
   return true;
 }
 
+// Caller must hold the lock.
 void TimedText::showNext() {
   if (cfg_.count <= 0) return;
   activeIdx_ = nextIdx_ % cfg_.count;
@@ -198,18 +219,63 @@ void TimedText::showNext() {
 }
 
 void TimedText::triggerNext() {
-  if (!loaded_) load();
-  if (cfg_.count <= 0) return;
+  bool needLoad;
+  lock();
+  needLoad = !loaded_;
+  unlock();
+  if (needLoad) load();
+  lock();
   showNext();
+  unlock();
 }
 
-const char *TimedText::activeText() const {
-  if (!active_ || activeIdx_ < 0 || activeIdx_ >= cfg_.count) return "";
-  return cfg_.messages[activeIdx_];
+bool TimedText::active() const {
+  lock();
+  const bool a = active_;
+  unlock();
+  return a;
+}
+
+bool TimedText::enabled() const {
+  lock();
+  const bool e = cfg_.enabled;
+  unlock();
+  return e;
+}
+
+int TimedText::nextIndex() const {
+  lock();
+  const int n = nextIdx_;
+  unlock();
+  return n;
+}
+
+bool TimedText::activeBanner(char *textOut, size_t textCap, float &elapsed,
+                             float &duration) const {
+  if (textOut && textCap) textOut[0] = 0;
+  elapsed = 0.0f;
+  duration = 0.0f;
+  lock();
+  const bool shown = active_ && activeIdx_ >= 0 && activeIdx_ < cfg_.count &&
+                     cfg_.messages[activeIdx_][0] != 0;
+  if (shown) {
+    if (textOut && textCap) {
+      std::snprintf(textOut, textCap, "%s", cfg_.messages[activeIdx_]);
+    }
+    elapsed = activeT_;
+    duration = (float)cfg_.durationSec;
+  }
+  unlock();
+  return shown;
 }
 
 void TimedText::update(float dt) {
-  if (!loaded_) load();
+  bool needLoad;
+  lock();
+  needLoad = !loaded_;
+  unlock();
+  if (needLoad) load();
+  lock();
   if (active_) {
     activeT_ += dt;
     if (activeT_ >= (float)cfg_.durationSec) {
@@ -217,11 +283,13 @@ void TimedText::update(float dt) {
       activeT_ = 0.0f;
     }
   }
-  if (!cfg_.enabled || cfg_.count <= 0) return;
-  sinceLast_ += dt;
-  if (!active_ && sinceLast_ >= (float)cfg_.intervalMin * 60.0f) {
-    showNext();
+  if (cfg_.enabled && cfg_.count > 0) {
+    sinceLast_ += dt;
+    if (!active_ && sinceLast_ >= (float)cfg_.intervalMin * 60.0f) {
+      showNext();
+    }
   }
+  unlock();
 }
 
 }  // namespace app

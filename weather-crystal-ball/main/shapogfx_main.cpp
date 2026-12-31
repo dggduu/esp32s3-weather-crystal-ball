@@ -7,6 +7,7 @@
 #include <cstddef>
 
 #include "app.hpp"
+#include "features.hpp"
 #include "sdkconfig.h"
 #include "board.hpp"
 #if CONFIG_SNOWGLOBE_BOARD_SNOWGLOBE_BOARD
@@ -136,7 +137,12 @@ extern "C" void app_main(void) {
   // timed-text JSON scripts, web-managed files) after the internal DMA strip
   // buffers are reserved and before app::setup reads resources.
   storage::init();
+  // Wi-Fi / provisioning / SNTP / weather only exist for the Weather and Time
+  // features. With both off (snow-only or weather-disabled + no time) skip the
+  // network stack entirely: no Wi-Fi init, netTask, mDNS or HTTP server.
+#if CONFIG_SNOWGLOBE_FEATURE_WEATHER || CONFIG_SNOWGLOBE_FEATURE_TIME
   net::init();
+#endif
 
   board::App a = {};
   a.drawCores = app::DRAW_CORES;

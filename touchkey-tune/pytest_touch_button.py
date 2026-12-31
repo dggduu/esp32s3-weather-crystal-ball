@@ -8,5 +8,5 @@ from pytest_embedded_idf.utils import idf_parametrize
 @pytest.mark.generic
 @idf_parametrize('target', ['esp32s3'], indirect=['target'])
 def test_touch_button(dut: Dut) -> None:
-    dut.expect_exact('TouchKey GPIO4 Debug Console')
-    dut.expect('Touch button ready: ch=4')
+    dut.expect_exact('TouchKey GPIO6 Debug Console')
+    dut.expect('Touch button ready: ch=6')

@@ -61,7 +61,8 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
 # IPv4-only network: avoids AAAA lookups on IPv6-less netifs and saves RAM.
 CONFIG_LWIP_IPV6=n
-CONFIG_I2C_SUPPRESS_DEPRECATE_WARN=y
+# mDNS console CLI is off: it pulls in the console component (not in REQUIRES)
+# and the console REPL is not used by this firmware.
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
 
 # ShapoGFX: skeletal rig for the provisioning whale scene.
@@ -83,10 +84,10 @@ CONFIG_SHAPOGFX_FORMAT_RGB444=n
 # and disable PIE SIMD span kernels (they reset with DoubleException on board).
 # CONFIG_SHAPOGFX_PIE is not set
 
-# espressif/mpu6050 1.2.1 still uses the legacy driver/i2c.h API (EOL warning);
-# the IMU device layer hides it behind ImuDevice so LSM6DS3TR-C can be swapped in.
-CONFIG_I2C_SUPPRESS_DEPRECATE_WARN=y
-CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+# IMU (MPU6050 / LSM6DS3TR-C) talks to the sensor registers directly through
+# the i2c_master driver (driver/i2c_master.h); the legacy driver/i2c.h is not
+# used (its NACK/ACK-error interrupt can spin endlessly on ESP32-S3 when the
+# bus FSM gets stuck, starving the tick and tripping the interrupt WDT).
 
 # Prefer PSRAM for Wi-Fi/LWIP buffers and mDNS task/memory so internal RAM
 # stays free for the LCD DMA strip buffers, TLS, and Wi-Fi hardware buffers.

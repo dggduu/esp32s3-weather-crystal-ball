@@ -152,6 +152,10 @@ static void wifi_load_task(void *arg)
                     esp_wifi_scan_get_ap_num(&n);
                     s_scan_aps = n;
                     s_scan_count++;
+                    /* Release the driver's scan result list: without this every
+                     * scan leaks its AP records (only get_ap_records() or
+                     * clear_ap_list() frees it). */
+                    esp_wifi_clear_ap_list();
                 }
             }
             vTaskDelay(pdMS_TO_TICKS(s_load_period_ms));
@@ -164,8 +168,16 @@ static void wifi_load_task(void *arg)
 static void wifi_load_stop(void)
 {
     s_load_run = false;
-    for (int i = 0; i < 50 && s_load_task != NULL; i++) {
+    /* The task sleeps up to s_load_period_ms (Kconfig range up to 2000 ms)
+     * between iterations: wait longer than one period, otherwise the caller
+     * can restart the load while the old task is still alive and two load
+     * tasks end up running at once. */
+    const uint32_t wait_ms = s_load_period_ms + 500;
+    for (uint32_t waited = 0; waited < wait_ms && s_load_task != NULL; waited += 10) {
         vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (s_load_task != NULL) {
+        printf("WARN wifi load task did not stop in time\n");
     }
     s_load_mode = WIFI_LOAD_NONE;
 }
@@ -309,6 +321,7 @@ static int wifi_scan_once(void)
     esp_wifi_scan_get_ap_num(&count);
     wifi_ap_record_t *recs = calloc(WIFI_MAX_AP, sizeof(wifi_ap_record_t));
     if (!recs) {
+        esp_wifi_clear_ap_list();
         return -1;
     }
     uint16_t n = WIFI_MAX_AP;

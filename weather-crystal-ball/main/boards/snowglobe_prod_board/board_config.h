@@ -106,6 +106,7 @@ extern "C" {
 #define BOARD_KEY_DEBOUNCE_INACTIVE 1
 #define BOARD_KEY_LONG_MS 800
 #define BOARD_KEY_LONG3S_MS 3000
+#define BOARD_KEY_SHORT_MS 200
 
 // ===== Panel geometry =====
 #define BOARD_LCD_H_RES 360
@@ -115,7 +116,10 @@ extern "C" {
 // Rows per DMA strip transfer (also used as the SPI bus max_transfer_sz).
 #define BOARD_LCD_STRIP_ROWS 10
 
-// Panel orientation (MADCTL). 180-degree rotation = mirror both axes.
+// Panel orientation (MADCTL). The production board mounts the panel in the
+// unrotated orientation (0/0); set both to 1 if the image shows up rotated
+// 180 degrees. (The old dev board used 1/1.) Keep in sync with
+// board-selftest Kconfig TEST_LCD_MIRROR_X/Y.
 #define BOARD_LCD_SWAP_XY 0
 #define BOARD_LCD_MIRROR_X 0
 #define BOARD_LCD_MIRROR_Y 0

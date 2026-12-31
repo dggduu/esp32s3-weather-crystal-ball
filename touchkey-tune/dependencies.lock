@@ -129,10 +129,10 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.4
+    version: 6.1.1
 direct_dependencies:
 - espressif/touch_button
 - idf
 manifest_hash: 23f1798fb9f243fcc2adb28390f4f22acf5fcc782a1028f843f510f11bff068a
 target: esp32s3
-version: 2.0.0
+version: 3.0.0

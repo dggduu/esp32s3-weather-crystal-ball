@@ -13,13 +13,15 @@ menu "Touch Button Example Configuration"
     config TOUCH_BUTTON_THRESHOLD
         int "Touch activation threshold (normalized counts)"
         range 1 10000
-        default 80
+        default 20
         help
             Absolute normalized-count threshold. At startup the lowlevel driver
-            aligns the reference to ~5000 counts; 1.5% of that is ~70-80.
-            Raise it if the long Dupont wire causes false triggers, or lower it
-            if touch is not detected reliably. Can also be tuned live via serial
-            terminal ("threshold <val>") or tools/touch_tuner.py.
+            aligns the reference to ~5000 counts; the copper-foil pad on this
+            board was tuned to 20 (~0.4% of the reference, see
+            BOARD_KEY_THRESHOLD in weather-crystal-ball board_config.h).
+            Raise it if the pad triggers falsely, or lower it if touch is not
+            detected reliably. Can also be tuned live via serial terminal
+            ("threshold <val>") or tools/touch_tuner.py.
 
     config TOUCH_BUTTON_SHORT_PRESS_MS
         int "Short press confirm window after release (ms)"

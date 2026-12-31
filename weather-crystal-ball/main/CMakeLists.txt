@@ -147,7 +147,6 @@ idf_component_register(
         mbedtls
         mdns
         lwip
-        mpu6050
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-error=format-truncation)

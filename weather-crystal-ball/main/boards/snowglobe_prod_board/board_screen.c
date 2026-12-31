@@ -216,7 +216,7 @@ esp_err_t board_screen_init(esp_lcd_panel_handle_t *panel) {
 
   ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
   ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
-  // Orientation: 180-degree rotation (mirror both axes) in the ST77916 MADCTL.
+  // Orientation from board_config.h (BOARD_LCD_SWAP_XY / MIRROR_X / MIRROR_Y).
   ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, BOARD_LCD_SWAP_XY));
   ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, BOARD_LCD_MIRROR_X,
                                        BOARD_LCD_MIRROR_Y));

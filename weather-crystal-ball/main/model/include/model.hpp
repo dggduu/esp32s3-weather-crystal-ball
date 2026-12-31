@@ -9,15 +9,16 @@
 //   - the scene never translates, rotates or scales a model when swapped
 //
 // Adding a new model:
-//   1. Create components/models/model_<name>/ (its own ESP-IDF component)
-//      with CMakeLists.txt, include/model_<name>.hpp and src/model_<name>.cpp.
+//   1. Create main/models/model_<name>/ with include/model_<name>.hpp and
+//      src/model_<name>.cpp.
 //   2. Derive from Model, override id(), title(), features() (optional),
 //      build(), and ventCount()/vent() (optional for chimneys).
 //   3. Export a ModelDescriptor factory function (e.g. fooModelDescriptor()).
-//   4. Add a Kconfig option in main/Kconfig.projbuild, list the component in
-//      main/CMakeLists.txt PRIV_REQUIRES, and register it in main/app/app.cpp.
+//   4. Add a Kconfig choice entry in main/Kconfig.projbuild, add the source /
+//      include dir to main/CMakeLists.txt, and reference the descriptor in
+//      main/app/app.cpp (compiledModelDescriptor()) and add data/model/<id>.json.
 //
-// Unselected model folders do not compile their source into the firmware.
+// Only the Kconfig-selected model is compiled into the firmware.
 
 #include <cstdint>
 

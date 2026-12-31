@@ -168,12 +168,12 @@ menu "Board Function Tests"
         config TEST_LCD_MIRROR_X
             bool "Mirror X (MADCTL)"
             depends on TEST_LCD
-            default y
+            default n
 
         config TEST_LCD_MIRROR_Y
             bool "Mirror Y (MADCTL)"
             depends on TEST_LCD
-            default y
+            default n
 
         config TEST_LCD_SWAP_XY
             bool "Swap X/Y (MADCTL)"
@@ -339,13 +339,15 @@ menu "Board Function Tests"
         config TEST_HTTP
             bool "Enable HTTP client test (Wi-Fi STA + GET configured URL)"
             default n
+            depends on !TEST_WIFI
             help
                 Initializes Wi-Fi in station mode, connects to the AP below,
                 then performs an HTTP(S) GET request to the configured URL and
                 prints the status code, content length and a body snippet.
                 PASS: connection succeeds and status code is 2xx/3xx.
-                Note: do not enable together with test 1 (Wi-Fi) unless that
-                test has an empty SSID (both initialize the Wi-Fi driver).
+                Mutually exclusive with test 1 (Wi-Fi): both initialize the
+                Wi-Fi driver, so this option is hidden while TEST_WIFI is on.
+                Disable test 1 first to run the HTTP test.
 
         config TEST_HTTP_URL
             string "URL to request (http:// or https://)"

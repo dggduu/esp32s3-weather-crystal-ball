@@ -44,6 +44,15 @@ bool PanelOut::allocate(int w, int h, int stripH, int queues) {
                  (unsigned)heap_caps_get_largest_free_block(kCaps),
                  (unsigned)heap_caps_get_free_size(kCaps),
                  (unsigned)(bytes * (size_t)(queues * 2)));
+        // Release whatever was already allocated so a retry can succeed.
+        for (int rq = 0; rq < queues; rq++) {
+          for (int ri = 0; ri < 2; ri++) {
+            if (buf_[rq][ri]) {
+              heap_caps_free(buf_[rq][ri]);
+              buf_[rq][ri] = nullptr;
+            }
+          }
+        }
         return false;
       }
       buf_[q][i] = (uint16_t *)mem;
@@ -81,7 +90,7 @@ bool PanelOut::init(esp_lcd_panel_handle_t panel, int w, int h, int stripH,
 }
 
 void PanelOut::submit(int q, int i, int x, int y, int w, int rows) {
-  if (!panel_ || !buf_[q][i] || q < 0 || q >= QUEUES_MAX || i < 0 || i > 1) {
+  if (!panel_ || q < 0 || q >= QUEUES_MAX || i < 0 || i > 1 || !buf_[q][i]) {
     return;
   }
   if (rows > stripH_) {

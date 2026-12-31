@@ -223,6 +223,18 @@ class SnowglobeBoard : public Board {
     return true;
   }
 
+  // 100 Hz IMU sampling task: the render loop only runs at ~12-20 fps, which
+  // would alias hand-shake acceleration peaks away (the gesture detector in
+  // app::updatePerturb() drains every sample this task publishes).
+  static void imuTaskFn(void *arg) {
+    auto *self = static_cast<SnowglobeBoard *>(arg);
+    TickType_t last = xTaskGetTickCount();
+    for (;;) {
+      self->pollImu();
+      vTaskDelayUntil(&last, pdMS_TO_TICKS(10));
+    }
+  }
+
   void pollImu() {
     if (!imuReady_) return;
     imu::Sample s{};
@@ -342,6 +354,7 @@ class SnowglobeBoard : public Board {
   uint32_t outUs_[2] = {0, 0};
   TaskHandle_t mainTask_ = nullptr;
   TaskHandle_t workerTask_ = nullptr;
+  TaskHandle_t imuTask_ = nullptr;
   esp_lcd_panel_handle_t panel_ = nullptr;
   bool screenReady_ = false;
   bool screenReadyLogged_ = false;
@@ -375,6 +388,7 @@ void SnowglobeBoard::run(const App &app) {
     kcfg.debounce_inactive = BOARD_KEY_DEBOUNCE_INACTIVE;
     kcfg.long_ms = BOARD_KEY_LONG_MS;
     kcfg.long3s_ms = BOARD_KEY_LONG3S_MS;
+    kcfg.short_ms = BOARD_KEY_SHORT_MS;
     if (!key_->init(kcfg)) {
       std::printf("board: key '%s' init failed; key input disabled\n", key_->name());
     }
@@ -428,6 +442,14 @@ void SnowglobeBoard::run(const App &app) {
   app_.setup(SCREEN_W, SCREEN_H);
   if (app_.hooks) hooks_ = *app_.hooks;
 
+  // Start the IMU sampler after app::setup() so the app side is ready. Falls
+  // back to polling from the frame loop when the task cannot be created.
+  if (imuReady_ &&
+      xTaskCreate(imuTaskFn, "imu", 4096, this, 3, &imuTask_) != pdPASS) {
+    imuTask_ = nullptr;
+    std::printf("board: IMU task not created, polling in the frame loop\n");
+  }
+
   const bool pipelined = hooks_.present && cores == 2;
 
   std::printf(
@@ -449,7 +471,8 @@ void SnowglobeBoard::run(const App &app) {
 
   const auto update = [&] {
     const int64_t t0 = esp_timer_get_time();
-    pollImu();  // publishes the latest sample via app::setImu() before update()
+    if (!imuTask_)
+      pollImu();  // fallback: publish a sample before app_.update()
     Input in = {};
     in.pointer = pollPointer();
     in.buttons = 0;

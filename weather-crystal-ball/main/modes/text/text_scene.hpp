@@ -48,9 +48,11 @@ class TextScene {
 
   // Current line layout (prepared in update() on the app task).
   TextLineData cur_ = {};
-  int codes_[64] = {};
-  int xs_[64] = {};
-  int cw_[64] = {};
+  // One entry per UTF-8 code point: TEXT_MAX_BYTES (96) is the worst case
+  // (a 96-byte ASCII line is 95 code points), so no line is silently cut.
+  int codes_[TEXT_MAX_BYTES] = {};
+  int xs_[TEXT_MAX_BYTES] = {};
+  int cw_[TEXT_MAX_BYTES] = {};
   int n_ = 0;
   float lineX0_ = 0.0f, lineY0_ = 0.0f;
   shapoco::gfx2d::Font font_ = nullptr;

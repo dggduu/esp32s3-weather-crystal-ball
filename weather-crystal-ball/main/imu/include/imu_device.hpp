@@ -17,7 +17,7 @@
 #include <cstdint>
 
 #include "driver/gpio.h"
-#include "driver/i2c.h"
+#include "driver/i2c_master.h"
 #include "imu_driver.hpp"
 #include "imu_types.hpp"
 
@@ -40,8 +40,8 @@ class ImuDevice {
   // Install the I2C master bus on the given pins and probe registered drivers.
   // Returns true when a driver was found and initialized. On failure, the bus
   // stays installed only if it was successfully set up; call deinit() to free.
-  bool init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl, uint32_t clk_hz,
-            const Config &config);
+  bool init(i2c_port_num_t port, gpio_num_t sda, gpio_num_t scl,
+            uint32_t clk_hz, const Config &config);
 
   // Release driver and I2C bus resources.
   void deinit();
@@ -60,7 +60,9 @@ class ImuDevice {
 
   ImuDriver *driver_ = nullptr;
   Config config_{};
-  i2c_port_t port_ = I2C_NUM_0;
+  i2c_port_num_t port_ = I2C_NUM_0;
+  i2c_master_bus_handle_t bus_ = nullptr;
+  i2c_master_dev_handle_t dev_ = nullptr;
   bool bus_installed_ = false;
 };
 

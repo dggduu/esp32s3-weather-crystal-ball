@@ -152,6 +152,7 @@ void rescanModels() {
   clearModels();
   char files[16][storage::kMaxName];
   const int n = storage::listFiles("/model", ".json", files, 16);
+  int ignored = 0;
   for (int i = 0; i < n; i++) {
     char id[32] = {};
     std::snprintf(id, sizeof(id), "%s", files[i]);
@@ -159,8 +160,9 @@ void rescanModels() {
     if (dot) *dot = 0;
     const ModelDescriptor *builtin = builtinModelFor(id);
     if (!builtin) {
-      std::printf("snowglobe: model manifest '%s' is not compiled into this firmware\n",
-                  files[i]);
+      // The littlefs image ships manifests for every model, but only the
+      // Kconfig-selected one is linked in; ignore the rest quietly.
+      ignored++;
       continue;
     }
     char title[64] = {};
@@ -191,59 +193,54 @@ void rescanModels() {
     std::printf("snowglobe: no manifest for compiled model, falling back to %s\n",
                 bootDefaultModelId());
   }
-  std::printf("snowglobe: %d model(s) available from /model\n", modelCount());
+  std::printf("snowglobe: %d model(s) available from /model (%d manifest(s) for uncompiled models ignored)\n",
+              modelCount(), ignored);
 }
 
-// --- Lock-free hand-off from other tasks ------------------------------------
-// One writer (the network task for weather, the sensor task for the IMU), one
-// reader (update()): a sequence counter makes the plain struct safe to copy.
-std::atomic<uint32_t> weatherSeq{0};
-Weather weatherShared;
-std::atomic<bool> weatherExternal{false};
-
-std::atomic<uint32_t> imuSeq{0};
-ImuSample imuShared;
-
-void publishWeather(const Weather &w) {
-  const uint32_t s = weatherSeq.load(std::memory_order_relaxed);
-  weatherSeq.store(s + 1, std::memory_order_relaxed);
-  weatherShared = w;
-  weatherSeq.store(s + 2, std::memory_order_release);
-  weatherExternal.store(w.valid, std::memory_order_release);
-}
+// --- IMU sample ring (single producer: the board's 100 Hz IMU task) --------
+// The render loop runs at ~12-20 fps, so a single "latest sample" would alias
+// most hand-shake acceleration peaks away. The producer appends every sample
+// to a small ring; updatePerturb() drains the batch and looks at its peaks.
+constexpr int kImuRing = 16;
+constexpr int kImuBatchMax = 16;
+ImuSample imuRing[kImuRing];
+std::atomic<uint32_t> imuWritten{0};  // total samples published
+uint32_t imuReadPos = 0;              // consumer cursor (render task only)
 
 void publishImu(const ImuSample &s) {
-  const uint32_t q = imuSeq.load(std::memory_order_relaxed);
-  imuSeq.store(q + 1, std::memory_order_relaxed);
-  imuShared = s;
-  imuSeq.store(q + 2, std::memory_order_release);
+  const uint32_t w = imuWritten.load(std::memory_order_relaxed);
+  imuRing[w % (uint32_t)kImuRing] = s;
+  imuWritten.store(w + 1, std::memory_order_release);
 }
 
-bool readWeather(Weather &out) {
-  for (int i = 0; i < 4; i++) {
-    const uint32_t s0 = weatherSeq.load(std::memory_order_acquire);
-    if (s0 & 1) continue;
-    out = weatherShared;
-    if (weatherSeq.load(std::memory_order_acquire) == s0) return true;
+// Copy the samples published since the last call (at most max, newest kept).
+int readImuBatch(ImuSample *out, int max) {
+  const uint32_t w = imuWritten.load(std::memory_order_acquire);
+  uint32_t r = imuReadPos;
+  if (w == r) return 0;
+  if (w - r > (uint32_t)kImuRing) r = w - (uint32_t)kImuRing;  // overrun
+  int n = 0;
+  while (r != w && n < max) {
+    out[n++] = imuRing[r % (uint32_t)kImuRing];
+    r++;
   }
-  return false;
+  imuReadPos = w;
+  return n;
 }
 
+// Newest sample without advancing the batch cursor (orbit camera).
 bool readImu(ImuSample &out) {
-  for (int i = 0; i < 4; i++) {
-    const uint32_t s0 = imuSeq.load(std::memory_order_acquire);
-    if (s0 & 1) continue;
-    out = imuShared;
-    if (imuSeq.load(std::memory_order_acquire) == s0) return true;
-  }
-  return false;
+  const uint32_t w = imuWritten.load(std::memory_order_acquire);
+  if (w == 0) return false;
+  out = imuRing[(w - 1) % (uint32_t)kImuRing];
+  return true;
 }
 
 // --- State ------------------------------------------------------------------
 Weather weather;      // the weather shown now
 WeatherFx fx;         // its effect on the globe
 Weather editWeather;  // editable copy for the commands
-bool external = false;
+bool manualWeather = false;  // serial sky/temp/wind/hour override until "sim"
 float simClock = 0.0f;
 bool manualTimeSlot = false;
 int lastAutoTimeSlot = -1;
@@ -319,11 +316,22 @@ Weather snowOnlyWeather() {
 }
 
 void updateWeatherSource() {
+  // A manual override from the serial console (sky/temp/wind/hour) wins until
+  // the user runs "sim" or selects/edits a city; without this the cached
+  // report would overwrite it every frame.
+#if CONFIG_SNOWGLOBE_FEATURE_WEATHER
+  static uint32_t lastCityRev = 0;
+  const uint32_t cityRev = city::revision();
+  if (cityRev != lastCityRev) {
+    lastCityRev = cityRev;
+    manualWeather = false;
+  }
+#endif
+  if (manualWeather) return;
 #if CONFIG_SNOWGLOBE_SNOW_ONLY
   // Snow-only build switch: always snowing, no weather data at all.
   weather = snowOnlyWeather();
   editWeather = weather;
-  external = false;
 #elif CONFIG_SNOWGLOBE_FEATURE_WEATHER
   city::Snapshot cs;
   city::snapshot(cs);
@@ -331,7 +339,6 @@ void updateWeatherSource() {
   if (cs.selectedId[0] && weather::cacheGet(cs.selectedId, rep) && rep.valid) {
     weather = rep.current;
     editWeather = weather;
-    external = true;
     if (!loggedRealWeather) {
       loggedRealWeather = true;
       std::printf("snowglobe: weather from %s for city %s: %s %.1f C\n",
@@ -342,7 +349,6 @@ void updateWeatherSource() {
     weather = defaultWeather();
     editWeather = weather;
     editWeather.valid = true;
-    external = false;
     static bool loggedDefaultWeather = false;
     if (!loggedDefaultWeather) {
       loggedDefaultWeather = true;
@@ -355,7 +361,6 @@ void updateWeatherSource() {
   weather = defaultWeather();
   editWeather = weather;
   editWeather.valid = true;
-  external = false;
 #endif
   fx = weatherToFx(weather);
 }
@@ -483,29 +488,56 @@ int currentAutoTimeSlot() {
 #endif
 }
 
+// Inertial disturbance + gesture detection from the IMU batch.
+//
+// The board publishes samples at ~100 Hz into the ring; each frame drains the
+// samples that arrived since the last frame. The strongest transient in the
+// batch drives the continuous shake force, the newest sample drives gravity /
+// spin, and the gesture detector looks at the *peaks* over the batch so a hand
+// shake is never missed just because its peak fell between two frames.
 void updatePerturb(float dt) {
-  // Inertial disturbance shake_force from IMU linear motion:
-  //   accel on this board = gravity vector in g; slow EMA (tau ~0.6 s) is the
-  //   gravity baseline, and (a - a_slow) is transient device acceleration.
   static float gSlow[3] = {0.0f, 1.0f, 0.0f};
   static bool gSlowInit = false;
   perturb.drag = 1.7f;  // reference air drag coefficient (1/s)
 
-  ImuSample s = {};
-  if (!readImu(s) || !s.valid) {
-    // No sensor: gravity is straight down the screen, inertial force decays to 0.
-    perturb.gx = lerpf(perturb.gx, 0.0f, dt > 0 ? 1.0f - std::exp(-dt * 6.0f) : 1.0f);
-    perturb.gy = lerpf(perturb.gy, 1.0f, dt > 0 ? 1.0f - std::exp(-dt * 6.0f) : 1.0f);
-    perturb.gravity = 1.0f;
-    perturb.spin *= dt > 0 ? std::exp(-dt * 8.0f) : 0.0f;
+  ImuSample batch[kImuBatchMax];
+  const int bn = readImuBatch(batch, kImuBatchMax);
+  if (bn <= 0 || !batch[bn - 1].valid) {
+    // No usable sample this frame (sensor absent or task stalled): fade the
+    // inertial terms out; without any valid sample gravity points down.
     const float kf = dt > 0 ? std::exp(-dt * 10.0f) : 0.0f;
     perturb.shakeForceX *= kf;
     perturb.shakeForceY *= kf;
     perturb.shakeForceZ *= kf;
-    gSlowInit = false;
-    imuWeight = 0.0f;
+    if (!imuLast.valid) {
+      perturb.gx = lerpf(perturb.gx, 0.0f, dt > 0 ? 1.0f - std::exp(-dt * 6.0f) : 1.0f);
+      perturb.gy = lerpf(perturb.gy, 1.0f, dt > 0 ? 1.0f - std::exp(-dt * 6.0f) : 1.0f);
+      perturb.gravity = 1.0f;
+      perturb.spin *= dt > 0 ? std::exp(-dt * 8.0f) : 0.0f;
+      gSlowInit = false;
+      imuWeight = 0.0f;
+    }
     return;
   }
+
+  const ImuSample s = batch[bn - 1];
+  float amagMax = 0.0f, amagMin = 1e9f, gmagMax = 0.0f, gzPeak = 0.0f;
+  for (int i = 0; i < bn; i++) {
+    const ImuSample &b = batch[i];
+    if (!b.valid) continue;
+    const float am = std::sqrt(b.ax * b.ax + b.ay * b.ay + b.az * b.az);
+    const float gm = std::sqrt(b.gx * b.gx + b.gy * b.gy + b.gz * b.gz);
+    if (am > amagMax) amagMax = am;
+    if (am < amagMin) amagMin = am;
+    if (gm > gmagMax) gmagMax = gm;
+    if (std::fabs(b.gz) > std::fabs(gzPeak)) gzPeak = b.gz;
+  }
+  if (amagMax <= 0.0f) {
+    amagMax = amagMin = std::sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
+    gmagMax = std::sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz);
+    gzPeak = s.gz;
+  }
+
   if (!gSlowInit) {
     gSlow[0] = s.ax; gSlow[1] = s.ay; gSlow[2] = s.az;
     gSlowInit = true;
@@ -514,18 +546,31 @@ void updatePerturb(float dt) {
   gSlow[0] += (s.ax - gSlow[0]) * kSlow;
   gSlow[1] += (s.ay - gSlow[1]) * kSlow;
   gSlow[2] += (s.az - gSlow[2]) * kSlow;
-  // Inertial pseudo-force direction (motion right -> particles lag left) mapped
-  // onto SnowGlobe 3D axes (gx->world X, gy->world Z like snow gravity tilt).
-  const float dgx = s.ax - gSlow[0], dgy = s.ay - gSlow[1], dgz = s.az - gSlow[2];
-  const float tfx = clampf(dgx * 8.0f, -10.0f, 10.0f);
-  const float tfz = clampf(dgy * 8.0f, -10.0f, 10.0f);
-  const float tfy = clampf(-dgz * 6.0f, -8.0f, 8.0f);
-  const float kf = dt > 0 ? 1.0f - std::exp(-dt / 0.04f) : 1.0f;
+
+  // Strongest linear transient in this batch (motion right -> particles lag
+  // left) mapped onto SnowGlobe 3D axes (gx->world X, gy->world Z).
+  float devMax = 0.0f;
+  float dgx = 0.0f, dgy = 0.0f, dgz = 0.0f;
+  for (int i = 0; i < bn; i++) {
+    const ImuSample &b = batch[i];
+    if (!b.valid) continue;
+    const float dx = b.ax - gSlow[0], dy = b.ay - gSlow[1], dz = b.az - gSlow[2];
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > devMax) {
+      devMax = d2;
+      dgx = dx; dgy = dy; dgz = dz;
+    }
+  }
+  const float tfx = clampf(dgx * 12.0f, -12.0f, 12.0f);
+  const float tfz = clampf(dgy * 12.0f, -12.0f, 12.0f);
+  const float tfy = clampf(-dgz * 9.0f, -10.0f, 10.0f);
+  const float kf = dt > 0 ? 1.0f - std::exp(-dt / 0.05f) : 1.0f;
   perturb.shakeForceX = lerpf(perturb.shakeForceX, tfx, kf);
   perturb.shakeForceY = lerpf(perturb.shakeForceY, tfy, kf);
   perturb.shakeForceZ = lerpf(perturb.shakeForceZ, tfz, kf);
   imuLast = s;
-  const float ax = s.ax, ay = s.ay, az = s.az;
+
+  const float ax = s.ax, ay = s.ay;
   const float plane = std::sqrt(ax * ax + ay * ay);
   const float w = smoothFrom(0.10f, 0.50f, plane);
   // Accelerometer reads +1 g "up" when flat; tilted, its in-plane part shows
@@ -544,23 +589,25 @@ void updatePerturb(float dt) {
     perturb.gy /= gl;
   }
   perturb.gravity = 0.55f + 0.45f * (1.0f - w);  // tilted: flakes slide more than fall
-  perturb.spin = lerpf(perturb.spin, s.gz, dt > 0 ? 1.0f - std::exp(-dt * 7.0f) : 1.0f);
+  perturb.spin = lerpf(perturb.spin, gzPeak, dt > 0 ? 1.0f - std::exp(-dt * 7.0f) : 1.0f);
   imuWeight = w;
 
-  const float amag = std::sqrt(ax * ax + ay * ay + az * az);
-  const float gmag = std::sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz);
   // Mutex window: after one gesture fires, other gestures are ignored briefly
   // so a single motion (e.g. a shake) does not chain-trigger several events.
   static float gestureLock = 0.0f;
   if (dt > 0.0f && gestureLock > 0.0f) gestureLock -= dt;
-  if (shakeCooldown <= 0.0f && (amag > 1.75f || gmag > 6.0f)) {
-    const float s1 = clampf((amag - 1.4f) / 1.4f, 0.0f, 1.0f);
-    const float s2 = clampf(gmag / 12.0f, 0.0f, 1.0f);
-    const float str = clampf(0.25f + 0.75f * (s1 > s2 ? s1 : s2), 0.0f, 1.0f);
+
+  // Shake: a clear acceleration peak (>= ~1.45 g) or a fast rotation
+  // (>= ~230 dps) fires the big shake. Thresholds are deliberately below
+  // "violent": an ordinary hand shake peaks around 1.4-2.2 g.
+  if (shakeCooldown <= 0.0f && (amagMax > 1.45f || gmagMax > 4.0f)) {
+    const float s1 = clampf((amagMax - 1.25f) / 1.0f, 0.0f, 1.0f);
+    const float s2 = clampf(gmagMax / 8.0f, 0.0f, 1.0f);
+    const float str = clampf(0.35f + 0.65f * (s1 > s2 ? s1 : s2), 0.35f, 1.0f);
     globe.shake(str);
     sendModelInput(ModelGesture::Shake, str);
-    shakeCooldown = 0.85f;
-    gestureLock = 0.35f;
+    shakeCooldown = 0.45f;
+    gestureLock = 0.25f;
   }
 
   // --- Dog gestures (hysteresis + cooldowns + mutex window) ----------------
@@ -578,12 +625,12 @@ void updatePerturb(float dt) {
     if (bounceCd > 0) bounceCd -= dt;
   }
   // Gentle sway: small smooth motion, no sharp spikes (petting).
-  const bool quiet = gmag < 2.2f && plane < 0.45f;
-  if (quiet && amag > 1.06f && amag < 1.55f) gentleT += dt;
+  const bool quiet = gmagMax < 2.2f && plane < 0.45f;
+  if (quiet && amagMax > 1.06f && amagMax < 1.55f) gentleT += dt;
   else gentleT = 0.0f;
   if (gentleT > 0.55f && gentleCd <= 0.0f && shakeCooldown <= 0.0f &&
       gestureLock <= 0.0f) {
-    sendModelInput(ModelGesture::Gentle, clampf((amag - 1.05f) / 0.5f, 0.2f, 1.0f));
+    sendModelInput(ModelGesture::Gentle, clampf((amagMax - 1.05f) / 0.5f, 0.2f, 1.0f));
     gentleT = 0.0f;
     gentleCd = 3.0f;
     gestureLock = 0.25f;
@@ -598,10 +645,10 @@ void updatePerturb(float dt) {
     gestureLock = 0.25f;
   }
   // Spin around the screen axis.
-  if (std::fabs(s.gz) > 2.2f) spinT += dt;
+  if (std::fabs(gzPeak) > 2.2f) spinT += dt;
   else spinT = 0.0f;
   if (spinT > 0.35f && spinCd <= 0.0f && gestureLock <= 0.0f) {
-    sendModelInput(ModelGesture::Spin, clampf(std::fabs(s.gz) / 6.0f, 0.3f, 1.0f), s.gz);
+    sendModelInput(ModelGesture::Spin, clampf(std::fabs(gzPeak) / 6.0f, 0.3f, 1.0f), gzPeak);
     spinT = 0.0f;
     spinCd = 2.5f;
     gestureLock = 0.25f;
@@ -616,12 +663,12 @@ void updatePerturb(float dt) {
     gestureLock = 0.30f;
   }
   // Rhythmic bounce: count vertical acceleration peaks.
-  if (amag > 1.28f && !peakOn) {
+  if (amagMax > 1.28f && !peakOn) {
     peakOn = true;
     peakCount++;
     peakT = 0.0f;
   }
-  if (amag < 1.12f) peakOn = false;
+  if (amagMin < 1.12f) peakOn = false;
   peakT += dt;
   bounceT += dt;
   (void)bounceT;
@@ -633,7 +680,7 @@ void updatePerturb(float dt) {
     gestureLock = 0.25f;
   }
   // Stillness: lie down, then doze off.
-  if (std::fabs(amag - 1.0f) < 0.08f && gmag < 0.8f && plane < 0.25f) stillT += dt;
+  if (std::fabs(amagMax - 1.0f) < 0.08f && gmagMax < 0.8f && plane < 0.25f) stillT += dt;
   else stillT = 0.0f;
   if (stillT > 8.0f && stillCd <= 0.0f && gestureLock <= 0.0f) {
     sendModelInput(ModelGesture::Still, 1.0f, stillT);
@@ -651,11 +698,21 @@ void printStats() {
               globe.triangleCount(), globe.trianglesDropped());
 }
 
-void applyWeatherCommand(const Weather &w, bool ext) {
+// Serial weather commands. `manual` = keep this weather until "sim" or a
+// city selection/edit clears the override; !manual = drop the override and go
+// back to the automatic source (cached report / default weather).
+void applyWeatherCommand(const Weather &w, bool manual) {
+  if (!manual) {
+    manualWeather = false;
+    updateWeatherSource();
+    return;
+  }
   Weather next = w;
-  next.valid = ext;
+  next.valid = true;
+  weather = next;
   editWeather = next;
-  publishWeather(next);
+  manualWeather = true;
+  fx = weatherToFx(weather);
 }
 
 void command(const char *line) {
@@ -876,7 +933,10 @@ void command(const char *line) {
       std::printf("snowglobe: timed text off\n");
     } else if (!std::strcmp(arg, "show")) {
       timedText().triggerNext();
-      std::printf("snowglobe: timed text show '%s'\n", timedText().activeText());
+      char banner[TIMED_TEXT_MAX_BYTES] = {};
+      float elapsed = 0.0f, duration = 0.0f;
+      timedText().activeBanner(banner, sizeof(banner), elapsed, duration);
+      std::printf("snowglobe: timed text show '%s'\n", banner);
     } else {
       std::printf("snowglobe: timed %s, %d messages, every %u min for %u s\n",
                   tc.enabled ? "on" : "off", tc.count, (unsigned)tc.intervalMin,
@@ -960,7 +1020,7 @@ void command(const char *line) {
 
 }  // namespace
 
-void setWeather(const Weather &w) { publishWeather(w); }
+void setWeather(const Weather &w) { applyWeatherCommand(w, true); }
 
 bool netBusy() { return net::networkBusy(); }
 
@@ -1140,9 +1200,7 @@ void setup(int width, int height) {
   editWeather = weather;
   fx = weatherToFx(weather);
 #endif
-  weatherShared = weather;
-  external = false;
-  weatherExternal.store(false);
+  manualWeather = false;
   perturb = Perturb{};
 }
 
@@ -1408,7 +1466,6 @@ void update(const Frame &frame) {
     if (idx < 0 || idx >= kTestCityCount) idx = 0;
     weather = testWeatherFor(idx);
     editWeather = weather;
-    external = true;
     fx = weatherToFx(weather);
 #if CONFIG_SNOWGLOBE_FEATURE_TIME
     globe.setTimeSlot(kTestCities[idx].slot, false);
@@ -1460,7 +1517,7 @@ void update(const Frame &frame) {
   globe.setLocalHour((float)gDogHour);
 
   if (textReady) textScene.update(dt);
-  globe.update(frame.dt, fx, perturb);
+  globe.update(dt, fx, perturb);
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
   timedText().update(dt);
 #endif
@@ -1497,9 +1554,12 @@ void draw(g2::Graphics2D &g, int y, int rows, int core) {
     if (hudReady) hud.draw(g, y, rows);
     // Text script is a 2D floating overlay drawn directly on the 3D scene.
     if (textReady && textScene.playing()) textScene.draw(g, y, rows, core);
-    if (CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT && timedText().active()) {
-      TextScene::drawBanner(g, y, rows, 360, timedText().activeText(),
-                            timedText().elapsed(), timedText().duration());
+    if (CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT) {
+      char banner[TIMED_TEXT_MAX_BYTES] = {};
+      float elapsed = 0.0f, duration = 0.0f;
+      if (timedText().activeBanner(banner, sizeof(banner), elapsed, duration)) {
+        TextScene::drawBanner(g, y, rows, 360, banner, elapsed, duration);
+      }
     }
     return;
   }

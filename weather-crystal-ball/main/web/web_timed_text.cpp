@@ -22,13 +22,17 @@ namespace {
 esp_err_t handleGet(httpd_req_t *req) {
   app::TimedTextConfig c;
   app::timedText().get(c);
+  char banner[app::TIMED_TEXT_MAX_BYTES] = {};
+  float elapsed = 0.0f, duration = 0.0f;
+  const bool shown =
+      app::timedText().activeBanner(banner, sizeof(banner), elapsed, duration);
   char out[4096];
   web::JsonBuf j(out, sizeof(out));
   j.add("{\"ok\":true,\"enabled\":%s,\"intervalMin\":%u,\"durationSec\":%u,"
         "\"active\":%s,\"activeText\":\"",
         c.enabled ? "true" : "false", (unsigned)c.intervalMin,
-        (unsigned)c.durationSec, app::timedText().active() ? "true" : "false");
-  j.addEscaped(app::timedText().activeText());
+        (unsigned)c.durationSec, shown ? "true" : "false");
+  j.addEscaped(banner);
   j.add("\",\"messages\":[");
   for (int i = 0; i < c.count; i++) {
     if (i) j.add(",");

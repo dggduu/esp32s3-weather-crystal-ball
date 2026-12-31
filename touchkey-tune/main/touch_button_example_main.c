@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: CC0-1.0
  *
- * GPIO4 Copper-Foil TouchKey Debug Firmware
+ * GPIO6 Copper-Foil TouchKey Debug Firmware
  * Engine: touch_button_sensor (espressif/touch_button dependency tree) + iot_button.
  * Wiring the two layers directly (same as espressif__touch_button/touch_button.c) gives
  * access to touch_button_sensor_get_data() (normalized amplitude in threshold units)
@@ -63,6 +63,10 @@ static touch_button_handle_t s_sensor = NULL;
 static button_handle_t s_button = NULL;
 static bool s_timer_running = false;
 static SemaphoreHandle_t s_lock = NULL;
+/* Serializes access to the touch_button_sensor handle: the iot_button timer
+ * task polls it (bridge_get_key_level) while the console/stream task reads
+ * amplitude and state. Always taken inside s_lock, never the other way. */
+static SemaphoreHandle_t s_sensor_lock = NULL;
 
 static volatile uint32_t s_max_amp = 0;
 static volatile uint32_t s_press_start_ms = 0;
@@ -80,7 +84,8 @@ static uint32_t now_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-static int button_state_active(void)
+/* --- raw helpers: caller must hold s_sensor_lock --- */
+static int button_state_active_raw(void)
 {
     touch_state_t state = TOUCH_STATE_INACTIVE;
     if (!s_sensor) {
@@ -92,7 +97,7 @@ static int button_state_active(void)
     return state == TOUCH_STATE_ACTIVE ? 1 : 0;
 }
 
-static uint32_t read_amplitude(uint32_t *out_raw)
+static uint32_t read_amplitude_raw(uint32_t *out_raw)
 {
     uint32_t amp = 0;
     if (s_sensor) {
@@ -105,6 +110,31 @@ static uint32_t read_amplitude(uint32_t *out_raw)
         } else {
             *out_raw = 0;
         }
+    }
+    return amp;
+}
+
+/* --- locked wrappers for the console / stream task --- */
+static int button_state_active(void)
+{
+    if (s_sensor_lock) {
+        xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    }
+    const int st = button_state_active_raw();
+    if (s_sensor_lock) {
+        xSemaphoreGive(s_sensor_lock);
+    }
+    return st;
+}
+
+static uint32_t read_amplitude(uint32_t *out_raw)
+{
+    if (s_sensor_lock) {
+        xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    }
+    const uint32_t amp = read_amplitude_raw(out_raw);
+    if (s_sensor_lock) {
+        xSemaphoreGive(s_sensor_lock);
     }
     return amp;
 }
@@ -149,28 +179,36 @@ static void on_long_press_start(void *btn, void *usr_data)
 static uint8_t bridge_get_key_level(button_driver_t *drv)
 {
     (void)drv;
-    if (!s_sensor) {
+    if (!s_sensor_lock) {
         return BUTTON_INACTIVE;
     }
-    if (touch_button_sensor_handle_events(s_sensor) != ESP_OK) {
-        return BUTTON_INACTIVE;
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    int active = 0;
+    if (s_sensor && touch_button_sensor_handle_events(s_sensor) == ESP_OK) {
+        const uint32_t amp = read_amplitude_raw(NULL);
+        if (amp > s_max_amp) {
+            s_max_amp = amp;
+        }
+        active = button_state_active_raw();
     }
-    uint32_t amp = read_amplitude(NULL);
-    if (amp > s_max_amp) {
-        s_max_amp = amp;
-    }
-    return button_state_active() ? BUTTON_ACTIVE : BUTTON_INACTIVE;
+    xSemaphoreGive(s_sensor_lock);
+    return active ? BUTTON_ACTIVE : BUTTON_INACTIVE;
 }
 
 static esp_err_t bridge_del(button_driver_t *drv)
 {
     (void)drv;
-    if (s_sensor) {
-        esp_err_t ret = touch_button_sensor_delete(s_sensor);
-        s_sensor = NULL;
-        return ret;
+    if (!s_sensor_lock) {
+        return ESP_OK;
     }
-    return ESP_OK;
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+    esp_err_t ret = ESP_OK;
+    if (s_sensor) {
+        ret = touch_button_sensor_delete(s_sensor);
+        s_sensor = NULL;
+    }
+    xSemaphoreGive(s_sensor_lock);
+    return ret;
 }
 
 static button_driver_t s_driver = {
@@ -208,11 +246,14 @@ static esp_err_t create_sensor_and_button(void)
         .debounce_inactive = s_cfg.db_inactive,
         .skip_lowlevel_init = true, /* lowlevel already running & calibrated once */
     };
+    xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
     esp_err_t ret = touch_button_sensor_create(&sensor_cfg, &s_sensor, NULL, NULL);
     if (ret != ESP_OK) {
         s_sensor = NULL;
+        xSemaphoreGive(s_sensor_lock);
         return ret;
     }
+    xSemaphoreGive(s_sensor_lock);
 
     button_config_t btn_cfg = {
         .long_press_time = s_cfg.long_ms,
@@ -220,8 +261,12 @@ static esp_err_t create_sensor_and_button(void)
     };
     ret = iot_button_create(&btn_cfg, &s_driver, &s_button);
     if (ret != ESP_OK) {
-        touch_button_sensor_delete(s_sensor);
-        s_sensor = NULL;
+        xSemaphoreTake(s_sensor_lock, portMAX_DELAY);
+        if (s_sensor) {
+            touch_button_sensor_delete(s_sensor);
+            s_sensor = NULL;
+        }
+        xSemaphoreGive(s_sensor_lock);
         return ret;
     }
     s_timer_running = true;
@@ -273,6 +318,7 @@ static esp_err_t recalibrate_lowlevel(void)
     }
     ret = touch_sensor_lowlevel_start();
     if (ret != ESP_OK) {
+        (void)touch_sensor_lowlevel_delete();
         return ret;
     }
     return create_sensor_and_button();
@@ -393,15 +439,23 @@ static int cmd_long(int argc, char **argv)
     /* IMPORTANT: iot_button.c matches BUTTON_LONG_PRESS_START callbacks by
      * stored press_time == long_press_ticks * TICKS_INTERVAL. Updating param
      * alone leaves old event_args stale, so re-register the callback too. */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_button) {
+        xSemaphoreGive(s_lock);
+        printf("ERR touch button not ready (run 'cal' to rebuild)\n");
+        return 1;
+    }
     (void)iot_button_set_param(s_button, BUTTON_LONG_PRESS_TIME_MS, (void *)(intptr_t)eff);
     (void)iot_button_unregister_cb(s_button, BUTTON_LONG_PRESS_START, NULL);
     button_event_args_t args = { .long_press.press_time = (uint16_t)eff };
     esp_err_t ret = iot_button_register_cb(s_button, BUTTON_LONG_PRESS_START, &args, on_long_press_start, NULL);
     if (ret != ESP_OK) {
+        xSemaphoreGive(s_lock);
         printf("ERR set long failed: %s\n", esp_err_to_name(ret));
         return 1;
     }
     s_cfg.long_ms = (uint16_t)eff;
+    xSemaphoreGive(s_lock);
     printf("OK long=%u\n", s_cfg.long_ms);
     print_cfg_now();
     return 0;
@@ -423,8 +477,15 @@ static int cmd_short(int argc, char **argv)
         printf("ERR short_ms must be smaller than long_ms (%u)\n", s_cfg.long_ms);
         return 1;
     }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_button) {
+        xSemaphoreGive(s_lock);
+        printf("ERR touch button not ready (run 'cal' to rebuild)\n");
+        return 1;
+    }
     (void)iot_button_set_param(s_button, BUTTON_SHORT_PRESS_TIME_MS, (void *)(intptr_t)eff);
     s_cfg.short_ms = (uint16_t)eff;
+    xSemaphoreGive(s_lock);
     printf("OK short=%u (confirm window after release; long threshold is long_ms)\n", s_cfg.short_ms);
     print_cfg_now();
     return 0;
@@ -672,10 +733,11 @@ static void start_console_repl(void)
 void app_main(void)
 {
     s_lock = xSemaphoreCreateMutex();
-    configASSERT(s_lock != NULL);
+    s_sensor_lock = xSemaphoreCreateMutex();
+    configASSERT(s_lock != NULL && s_sensor_lock != NULL);
 
     printf("\n");
-    printf("TouchKey GPIO4 Debug Console\n");
+    printf("TouchKey GPIO6 Debug Console\n");
     printf("Keep the copper foil UNTOUCHED during initial hardware calibration (~1s)...\n");
     fflush(stdout);
 

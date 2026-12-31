@@ -309,6 +309,7 @@ bool add(const char *name, float latitude, float longitude, City &out,
     return false;
   }
   City c{};
+  const uint32_t nextId = g_state.nextId;
   std::snprintf(c.id, sizeof(c.id), "%u", (unsigned)g_state.nextId++);
   std::snprintf(c.name, sizeof(c.name), "%s", name);
   c.latitude = latitude;
@@ -316,6 +317,7 @@ bool add(const char *name, float latitude, float longitude, City &out,
   g_state.cities[g_state.count++] = c;
   if (!saveLocked()) {
     g_state.count--;
+    g_state.nextId = nextId;
     setError(err, errSize, "保存城市失败，请稍后重试");
     unlock();
     return false;
@@ -373,6 +375,9 @@ bool remove(const char *id, char *err, size_t errSize) {
     unlock();
     return false;
   }
+  // Work on a copy so a failed NVS save leaves the in-RAM list untouched
+  // (same rollback guarantee as update()).
+  Persisted backup = g_state;
   const bool wasSelected = ((uint32_t)i == g_state.selected);
   for (uint32_t k = (uint32_t)i; k + 1 < g_state.count; k++) {
     g_state.cities[k] = g_state.cities[k + 1];
@@ -383,12 +388,13 @@ bool remove(const char *id, char *err, size_t errSize) {
   } else if ((uint32_t)i < g_state.selected) {
     g_state.selected--;
   }
+  if (g_state.selected >= g_state.count) g_state.selected = g_state.count - 1;
   if (!saveLocked()) {
+    g_state = backup;
     setError(err, errSize, "保存城市失败，请稍后重试");
     unlock();
     return false;
   }
-  if (g_state.selected >= g_state.count) g_state.selected = g_state.count - 1;
   g_revision++;
   unlock();
   return true;

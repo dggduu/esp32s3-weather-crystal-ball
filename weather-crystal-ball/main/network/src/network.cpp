@@ -144,7 +144,9 @@ int64_t g_weatherRetryUs = 0;
 #endif
 #if CONFIG_SNOWGLOBE_FEATURE_TIME
 int64_t g_httpTimeNextUs = 0;
-int64_t g_sntpRestartUs = 0;
+// Written by the Wi-Fi event task (GOT_IP) and by netTask: atomic because a
+// 64-bit store/load is not atomic on the 32-bit bus.
+std::atomic<int64_t> g_sntpRestartUs{0};
 #endif
 // Station IPv4 address as stored in lwIP (network order), 0 when not connected.
 std::atomic<uint32_t> g_staIp{0};
@@ -582,7 +584,7 @@ void onWifiEvent(void *, esp_event_base_t base, int32_t id, void *data) {
     g_staIp.store(ev->ip_info.ip.addr);
 #if CONFIG_SNOWGLOBE_FEATURE_TIME
     g_sntpSyncedFlag.store(false);
-    g_sntpRestartUs = esp_timer_get_time() + 45000000LL;
+    g_sntpRestartUs.store(esp_timer_get_time() + 45000000LL);
 #endif
     g_dnsState.store(0);
     g_portalProbed.store(false);
@@ -1235,7 +1237,7 @@ void finalizeStation(const char *ssid, const char *pass, bool persist) {
   });
   g_connectedAtUs = esp_timer_get_time();
 #if CONFIG_SNOWGLOBE_FEATURE_TIME
-  g_sntpRestartUs = g_connectedAtUs + 45000000LL;
+  g_sntpRestartUs.store(g_connectedAtUs + 45000000LL);
 #endif
 #if CONFIG_SNOWGLOBE_FEATURE_WEATHER
   g_weatherRetryUs = 0;
@@ -1578,7 +1580,7 @@ void netTask(void *) {
 #if CONFIG_SNOWGLOBE_FEATURE_TIME
           if (!s.timeSynced) {
             esp_sntp_restart();
-            g_sntpRestartUs = esp_timer_get_time() + 45000000LL;
+            g_sntpRestartUs.store(esp_timer_get_time() + 45000000LL);
           }
 #endif
         } else {
@@ -1602,8 +1604,8 @@ void netTask(void *) {
           s = snapshotState().s;
         } else {
           const int64_t nowUs = esp_timer_get_time();
-          if (nowUs >= g_sntpRestartUs) {
-            g_sntpRestartUs = nowUs + 45000000LL;
+          if (nowUs >= g_sntpRestartUs.load()) {
+            g_sntpRestartUs.store(nowUs + 45000000LL);
             ESP_LOGW(TAG, "SNTP not synced yet, restarting SNTP");
             esp_sntp_restart();
           }

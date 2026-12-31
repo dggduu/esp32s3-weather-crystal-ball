@@ -255,12 +255,19 @@ int listDir(const char *rel, Entry *out, int maxOut) {
   if (!pathOf(rel, full, sizeof(full))) return -1;
   DIR *d = opendir(full);
   if (!d) return -1;
-  Entry tmp[48];
+  // Heap, not stack: Entry is ~72 bytes and this runs on the 16 KB httpd task
+  // stack (handleResourcesGet already holds ~4 KB of arrays there).
+  constexpr int kMaxEntries = 48;
+  Entry *tmp = (Entry *)std::malloc(sizeof(Entry) * kMaxEntries);
+  if (!tmp) {
+    closedir(d);
+    return -1;
+  }
   int n = 0;
   const char *base = rel;
   while (const struct dirent *de = readdir(d)) {
     if (!std::strcmp(de->d_name, ".") || !std::strcmp(de->d_name, "..")) continue;
-    if (n >= (int)(sizeof(tmp) / sizeof(tmp[0]))) break;
+    if (n >= kMaxEntries) break;
     Entry &e = tmp[n];
     std::snprintf(e.name, sizeof(e.name), "%s", de->d_name);
     char child[192];
@@ -275,6 +282,7 @@ int listDir(const char *rel, Entry *out, int maxOut) {
   std::qsort(tmp, (size_t)n, sizeof(Entry), compareEntries);
   int count = n < maxOut ? n : maxOut;
   for (int i = 0; i < count; i++) out[i] = tmp[i];
+  std::free(tmp);
   return count;
 }
 

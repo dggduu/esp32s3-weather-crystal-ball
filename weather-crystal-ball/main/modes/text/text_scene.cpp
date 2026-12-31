@@ -102,7 +102,7 @@ void TextScene::prepareLine(int i) {
   if (i < 0 || i >= script_.count) return;
   cur_ = script_.lines[i];
   cur_.text[TEXT_MAX_BYTES - 1] = 0;
-  n_ = decodeUtf8(cur_.text, codes_, 64);
+  n_ = decodeUtf8(cur_.text, codes_, TEXT_MAX_BYTES);
   if (!measureReady_) {
     font_ = &fonts::Sarasa21;
     klingonFont_ = &fonts::Klingon21;
@@ -361,8 +361,8 @@ void TextScene::drawBanner(g2::Graphics2D &g, int y, int rows, int width,
   g.setOpacity(255);
   g.clearTextEffects();
   g.setFont(&fonts::Sarasa21);
-  int codes[48] = {};
-  int n = decodeUtf8(text, codes, 48);
+  int codes[TEXT_MAX_BYTES] = {};
+  int n = decodeUtf8(text, codes, TEXT_MAX_BYTES);
   int totalW = 0;
   for (int i = 0; i < n; i++) totalW += advanceOf(g, codes[i]);
   const int maxW = width - 28;

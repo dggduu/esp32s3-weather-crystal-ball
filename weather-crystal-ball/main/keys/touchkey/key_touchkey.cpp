@@ -16,7 +16,7 @@ class TouchKeyKey final : public Key {
     c.debounce_active = config().debounce_active;
     c.debounce_inactive = config().debounce_inactive;
     c.long_press_ms = config().long_ms;
-    c.short_press_ms = 200;  // iot_button click window; gestures use key::Key
+    c.short_press_ms = config().short_ms;  // iot_button click window; gestures use key::Key
     return touchkey_init_with_config(&c) == ESP_OK;
   }
 

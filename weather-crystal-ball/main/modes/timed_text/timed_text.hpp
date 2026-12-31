@@ -4,8 +4,16 @@
 // Timed text messages (CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT): user-configured
 // strings stored in NVS and shown periodically as a one-line banner over the
 // scene. Configured from the web page ("定时文字") or the Python CLI.
+//
+// The instance is shared by the render task (update()/activeBanner()) and the
+// HTTP server task (get()/set()/triggerNext()/reloadFromResource()); all
+// in-memory state is guarded by a short critical section (mux_), NVS/littlefs
+// I/O happens outside the lock.
 
+#include <cstddef>
 #include <cstdint>
+
+#include "freertos/FreeRTOS.h"
 
 namespace app {
 
@@ -32,19 +40,23 @@ class TimedText {
   // Call once per frame from the app (in Main). Shows the next message when
   // the interval elapsed, advances the active banner, hides it after duration.
   void update(float dt);
-  bool active() const { return active_; }
-  const char *activeText() const;
-  float elapsed() const { return activeT_; }
-  float duration() const { return (float)cfg_.durationSec; }
+  bool active() const;
+  // Atomic snapshot of the banner currently on screen (text + timing) so a
+  // concurrent set()/reload from the web task cannot tear the drawn string.
+  bool activeBanner(char *textOut, size_t textCap, float &elapsed,
+                    float &duration) const;
 
-  bool enabled() const { return cfg_.enabled; }
-  int nextIndex() const { return nextIdx_; }
+  bool enabled() const;
+  int nextIndex() const;
 
  private:
+  void lock() const { portENTER_CRITICAL(&mux_); }
+  void unlock() const { portEXIT_CRITICAL(&mux_); }
   void load();
   void sanitize(TimedTextConfig &c) const;
-  void showNext();
+  void showNext();  // call with lock held
 
+  mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
   TimedTextConfig cfg_;
   bool loaded_ = false;
   float sinceLast_ = 0.0f;

@@ -19,40 +19,46 @@ bool ImuDevice::add_driver(const DriverDescriptor &desc) {
 
 namespace {
 
-bool install_bus(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
-                 uint32_t clk_hz) {
-  i2c_config_t conf = {};
-  conf.mode = I2C_MODE_MASTER;
+bool install_bus(i2c_port_num_t port, gpio_num_t sda, gpio_num_t scl,
+                 i2c_master_bus_handle_t *out) {
+  i2c_master_bus_config_t conf = {};
+  conf.i2c_port = port;
   conf.sda_io_num = sda;
   conf.scl_io_num = scl;
+  conf.clk_source = I2C_CLK_SRC_DEFAULT;
+  // Filter glitches shorter than 7 I2C module clock cycles (noise on long /
+  // dupont leads can otherwise wedge the hardware FSM).
+  conf.glitch_ignore_cnt = 7;
   // Board has external 4.7k pull-ups (R13/R14); internal pull-ups are a
   // harmless backup if the external ones are not fitted.
-  conf.sda_pullup_en = GPIO_PULLUP_ENABLE;
-  conf.scl_pullup_en = GPIO_PULLUP_ENABLE;
-  conf.master.clk_speed = clk_hz;
-  conf.clk_flags = 0;
-
-  esp_err_t err = i2c_param_config(port, &conf);
+  conf.flags.enable_internal_pullup = true;
+  const esp_err_t err = i2c_new_master_bus(&conf, out);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "i2c_param_config failed: %s", esp_err_to_name(err));
-    return false;
-  }
-  err = i2c_driver_install(port, conf.mode, 0, 0, 0);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "i2c_driver_install failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "i2c_new_master_bus failed: %s", esp_err_to_name(err));
+    *out = nullptr;
     return false;
   }
   return true;
 }
 
-void scan_bus(i2c_port_t port, gpio_num_t sda, gpio_num_t scl) {
+bool add_device(i2c_master_bus_handle_t bus, uint8_t addr, uint32_t clk_hz,
+                i2c_master_dev_handle_t *out) {
+  i2c_device_config_t dev_cfg = {};
+  dev_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+  dev_cfg.device_address = addr;
+  dev_cfg.scl_speed_hz = clk_hz;
+  if (i2c_master_bus_add_device(bus, &dev_cfg, out) != ESP_OK) {
+    *out = nullptr;
+    return false;
+  }
+  return true;
+}
+
+void scan_bus(i2c_master_bus_handle_t bus, gpio_num_t sda, gpio_num_t scl) {
   int found = 0;
   for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
-    uint8_t reg = 0x75;  // WHO_AM_I on MPU6050 / LSM6DS3TR-C
-    uint8_t val = 0;
-    if (i2c_master_write_read_device(port, addr, &reg, 1, &val, 1,
-                                     pdMS_TO_TICKS(20)) == ESP_OK) {
-      ESP_LOGI(TAG, "I2C device ACK at 0x%02X (reg 0x75 = 0x%02X)", addr, val);
+    if (i2c_master_probe(bus, addr, 20) == ESP_OK) {
+      ESP_LOGI(TAG, "I2C device ACK at 0x%02X", addr);
       found++;
     }
   }
@@ -69,7 +75,7 @@ void scan_bus(i2c_port_t port, gpio_num_t sda, gpio_num_t scl) {
 
 }  // namespace
 
-bool ImuDevice::init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
+bool ImuDevice::init(i2c_port_num_t port, gpio_num_t sda, gpio_num_t scl,
                      uint32_t clk_hz, const Config &config) {
   if (driver_) return true;
   if (driver_count_ == 0) {
@@ -80,43 +86,48 @@ bool ImuDevice::init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
   port_ = port;
   config_ = config;
 
-  if (!install_bus(port_, sda, scl, clk_hz)) return false;
+  if (!install_bus(port_, sda, scl, &bus_)) return false;
   bus_installed_ = true;
 
-  auto probe_drivers = [&]() -> bool {
+  auto probe_drivers = [&](uint32_t hz) -> bool {
     for (int i = 0; i < driver_count_ && !driver_; i++) {
       for (int a = 0; a < 2 && !driver_; a++) {
         const uint8_t addr = drivers_[i].addresses[a];
         if (!addr) continue;
-        ImuDriver *d = drivers_[i].create(port_, addr, config_);
+        i2c_master_dev_handle_t dev = nullptr;
+        if (!add_device(bus_, addr, hz, &dev)) continue;
+        ImuDriver *d = drivers_[i].create(dev, addr, config_);
         if (d) {
+          dev_ = dev;
           driver_ = d;
           ESP_LOGI(TAG, "driver '%s' registered at I2C 0x%02X (%s, %s)",
                    d->name(), addr, to_string(config_.accel_range),
                    to_string(config_.gyro_range));
           return true;
         }
+        i2c_master_bus_rm_device(dev);
       }
     }
     return false;
   };
 
-  if (probe_drivers()) return true;
+  if (probe_drivers(clk_hz)) return true;
 
   // Some MPU6050 breakout boards / wiring only tolerate a slower bus; retry
   // once at 100 kHz before giving up.
   if (clk_hz > 100000) {
     ESP_LOGW(TAG, "no IMU at %" PRIu32 " Hz, retrying I2C at 100 kHz",
              clk_hz);
-    i2c_driver_delete(port_);
+    i2c_del_master_bus(bus_);
+    bus_ = nullptr;
     bus_installed_ = false;
-    if (!install_bus(port_, sda, scl, 100000)) return false;
+    if (!install_bus(port_, sda, scl, &bus_)) return false;
     bus_installed_ = true;
-    if (probe_drivers()) return true;
+    if (probe_drivers(100000)) return true;
   }
 
-  ESP_LOGW(TAG, "no registered IMU driver found on I2C port %d", port_);
-  scan_bus(port_, sda, scl);
+  ESP_LOGW(TAG, "no registered IMU driver found on I2C port %d", (int)port_);
+  scan_bus(bus_, sda, scl);
   return false;
 }
 
@@ -125,8 +136,13 @@ void ImuDevice::deinit() {
     delete driver_;
     driver_ = nullptr;
   }
-  if (bus_installed_) {
-    i2c_driver_delete(port_);
+  if (dev_) {
+    i2c_master_bus_rm_device(dev_);
+    dev_ = nullptr;
+  }
+  if (bus_installed_ && bus_) {
+    i2c_del_master_bus(bus_);
+    bus_ = nullptr;
     bus_installed_ = false;
   }
 }

@@ -14,9 +14,8 @@
 #include <cmath>
 #include <new>
 
-#include "driver/i2c.h"
+#include "driver/i2c_master.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
 
 namespace imu {
 namespace {
@@ -31,6 +30,7 @@ constexpr uint8_t kRegOutTempL = 0x20;
 constexpr size_t kBurstBytes = 14;  // temp(2) + gyro(6) + accel(6)
 
 constexpr uint8_t kWhoAmIValue = 0x6A;  // LSM6DS3TR-C
+constexpr int kXferTimeoutMs = 20;
 
 // ODR = 0100b -> 104 Hz for both accel and gyro.
 constexpr uint8_t kCtrlOdr104Hz = 0x40;
@@ -78,8 +78,9 @@ float gyro_mdps_per_lsb(GyroRange r) {
 
 class Lsm6ds3trcDriver : public ImuDriver {
  public:
-  Lsm6ds3trcDriver(i2c_port_t port, uint8_t address, const Config &config)
-      : port_(port),
+  Lsm6ds3trcDriver(i2c_master_dev_handle_t dev, uint8_t address,
+                   const Config &config)
+      : dev_(dev),
         address_(address),
         accel_scale_(1.0f / accel_lsb_per_g(config.accel_range)),
         gyro_scale_(gyro_mdps_per_lsb(config.gyro_range) * 1e-3f * kDpsToRad) {}
@@ -88,9 +89,8 @@ class Lsm6ds3trcDriver : public ImuDriver {
 
   bool read(Sample &out) override {
     uint8_t buf[kBurstBytes] = {};
-    const esp_err_t err = i2c_master_write_read_device(
-        port_, address_, &kRegOutTempL, 1, buf, sizeof(buf),
-        pdMS_TO_TICKS(20));
+    const esp_err_t err = i2c_master_transmit_receive(
+        dev_, &kRegOutTempL, 1, buf, sizeof(buf), kXferTimeoutMs);
     if (err != ESP_OK) {
       if (!logged_error_) {
         logged_error_ = true;
@@ -121,24 +121,23 @@ class Lsm6ds3trcDriver : public ImuDriver {
   }
 
  private:
-  i2c_port_t port_;
+  i2c_master_dev_handle_t dev_;
   uint8_t address_;
   float accel_scale_;
   float gyro_scale_;
   bool logged_error_ = false;
 };
 
-bool write_reg(i2c_port_t port, uint8_t address, uint8_t reg, uint8_t val) {
+bool write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val) {
   uint8_t buf[2] = {reg, val};
-  return i2c_master_write_to_device(port, address, buf, sizeof(buf),
-                                    pdMS_TO_TICKS(20)) == ESP_OK;
+  return i2c_master_transmit(dev, buf, sizeof(buf), kXferTimeoutMs) == ESP_OK;
 }
 
-ImuDriver *create_lsm6ds3trc(i2c_port_t port, uint8_t address,
+ImuDriver *create_lsm6ds3trc(i2c_master_dev_handle_t dev, uint8_t address,
                              const Config &config) {
   uint8_t id = 0;
-  const esp_err_t id_err = i2c_master_write_read_device(
-      port, address, &kRegWhoAmI, 1, &id, 1, pdMS_TO_TICKS(20));
+  const esp_err_t id_err =
+      i2c_master_transmit_receive(dev, &kRegWhoAmI, 1, &id, 1, kXferTimeoutMs);
   if (id_err != ESP_OK) {
     ESP_LOGW("IMU_LSM6DS3", "0x%02X: WHO_AM_I read failed: %s", address,
              esp_err_to_name(id_err));
@@ -157,15 +156,15 @@ ImuDriver *create_lsm6ds3trc(i2c_port_t port, uint8_t address,
   ESP_LOGI("IMU_LSM6DS3", "0x%02X: WHO_AM_I=0x%02X (LSM6DS3TR-C)", address, id);
 
   // BDU=1, IF_INC=1; 104 Hz; ranges from Config.
-  if (!write_reg(port, address, kRegCtrl3C, 0x44) ||
-      !write_reg(port, address, kRegCtrl1Xl,
+  if (!write_reg(dev, kRegCtrl3C, 0x44) ||
+      !write_reg(dev, kRegCtrl1Xl,
                  (uint8_t)(kCtrlOdr104Hz | (to_fs_xl(config.accel_range) << 2))) ||
-      !write_reg(port, address, kRegCtrl2G,
+      !write_reg(dev, kRegCtrl2G,
                  (uint8_t)(kCtrlOdr104Hz | (to_fs_g(config.gyro_range) << 2)))) {
     ESP_LOGW("IMU_LSM6DS3", "0x%02X: register config write failed", address);
     return nullptr;
   }
-  return new (std::nothrow) Lsm6ds3trcDriver(port, address, config);
+  return new (std::nothrow) Lsm6ds3trcDriver(dev, address, config);
 }
 
 }  // namespace

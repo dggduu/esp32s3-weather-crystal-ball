@@ -80,7 +80,7 @@ constexpr float FLOOR_Y = 0.02f;
 // Shaking applies an acceleration (not a fixed animation) to every particle
 // currently alive — snow, rain, petals/leaves and smoke. Harder shakes give a
 // larger acceleration, so particles move faster, up to a capped speed.
-constexpr float SHAKE_DECAY = 2.2f;        // acceleration decay rate, 1/s
+constexpr float SHAKE_DECAY = 1.6f;        // acceleration decay rate, 1/s
 constexpr float MAX_PARTICLE_SPEED = 3.2f; // speed cap in 3D units/s
 
 // Particle lifetimes fade through their last seconds; forced removals (floor
@@ -1272,7 +1272,10 @@ void SnowGlobe::spawnFlake(Flake3 &f, bool anywhere) {
   if (anywhere) {
     y = rndRange(FLOOR_Y + 0.01f, DOME_CY + DOME_R * 0.98f);
   } else {
-    y = rndRange(0.92f, 1.20f);
+    // Emission band below the dome's top cap: the wind pushes fresh flakes
+    // along the upper glass wall, so spawning lower moves that swirling ring
+    // down instead of letting it hug the very top of the globe.
+    y = rndRange(0.72f, 1.02f);
   }
   const float dy = y - DOME_CY;
   const float allowed =
@@ -1300,11 +1303,11 @@ void SnowGlobe::shake(float strength) {
   // and upward. Harder shakes mean a larger acceleration and therefore a higher
   // speed, bounded by MAX_PARTICLE_SPEED in the particle updates.
   const float ang = rnd() * 2.0f * PI;
-  const float mag = 3.0f + 13.0f * s;  // 3D units/s^2, decays in update()
+  const float mag = 4.0f + 16.0f * s;  // 3D units/s^2, decays in update()
   shakeAccel_.x = std::cos(ang) * mag;
-  shakeAccel_.y = 0.55f * mag + 1.2f * s;  // lift the particles off the ground
+  shakeAccel_.y = 0.60f * mag + 1.6f * s;  // lift the particles off the ground
   shakeAccel_.z = std::sin(ang) * mag;
-  energy_ = clampf(energy_ + 0.55f + 0.45f * s, 0.0f, 1.5f);
+  energy_ = clampf(energy_ + 0.70f + 0.50f * s, 0.0f, 1.5f);
 }
 
 void SnowGlobe::updateSnow(float dt, const WeatherFx &fx, const Perturb &p) {

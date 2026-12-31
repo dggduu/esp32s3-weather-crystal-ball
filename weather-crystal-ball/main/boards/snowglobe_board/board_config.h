@@ -56,6 +56,7 @@ extern "C" {
 #define BOARD_KEY_DEBOUNCE_INACTIVE 2
 #define BOARD_KEY_LONG_MS 800
 #define BOARD_KEY_LONG3S_MS 3000
+#define BOARD_KEY_SHORT_MS 200
 
 // ===== IMU (LSM6DS3TR-C in production, MPU6050 for bring-up) =====
 // Schematic: GPIO17 = IMU_SDA, GPIO18 = IMU_SCL (4.7k pull-ups R13/R14 to

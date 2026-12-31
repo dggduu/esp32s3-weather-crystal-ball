@@ -204,10 +204,26 @@ class Parser {
       return n;
     }
     if (c == '-' || (c >= '0' && c <= '9')) {
+      // Copy the token into a bounded, NUL-terminated buffer: strtod() must
+      // not read past `end_` when the caller's buffer is not terminated.
+      char num[64];
+      size_t numLen = 0;
+      const char *q = p_;
+      while (q < end_ && numLen + 1 < sizeof(num)) {
+        const char ch = *q;
+        if (!((ch >= '0' && ch <= '9') || ch == '-' || ch == '+' ||
+              ch == '.' || ch == 'e' || ch == 'E')) {
+          break;
+        }
+        num[numLen++] = ch;
+        q++;
+      }
+      if (numLen == 0 || (q < end_ && numLen + 1 >= sizeof(num))) return nullptr;
+      num[numLen] = 0;
       char *endp = nullptr;
-      const double v = std::strtod(p_, &endp);
-      if (!endp || endp == p_) return nullptr;
-      p_ = endp;
+      const double v = std::strtod(num, &endp);
+      if (!endp || endp != num + numLen) return nullptr;
+      p_ = q;
       Node *n = alloc();
       if (!n) return nullptr;
       n->type = Node::NUMBER;

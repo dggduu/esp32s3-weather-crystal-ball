@@ -33,6 +33,7 @@ struct Config {
   uint8_t debounce_inactive = 2;   // FSM frames
   uint32_t long_ms = 800;          // long press trigger
   uint32_t long3s_ms = 3000;       // very-long press trigger
+  uint32_t short_ms = 200;         // backend click-confirm window (iot_button)
 };
 
 class Key {
