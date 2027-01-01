@@ -48,7 +48,8 @@ enum KeyEvent : uint32_t {
 struct Input {
   Pointer pointer;
   uint16_t buttons;
-  uint32_t keys;  // KeyEvent bit mask
+  uint32_t keys;    // KeyEvent bit mask
+  bool keyHeld = false;  // TouchKey currently held down
 };
 
 // IMU sample passed to App::imu (accel g / gyro rad/s).

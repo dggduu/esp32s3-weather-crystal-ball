@@ -105,6 +105,22 @@ if(CONFIG_SNOWGLOBE_FEATURE_WEATHER AND NOT CONFIG_SNOWGLOBE_SNOW_ONLY)
     set(MODE_WEATHER_ENABLED 1)
 endif()
 
+# --- Mode: Earth 3D globe ----------------------------------------------------
+if(CONFIG_SNOWGLOBE_MODEL_EARTH)
+    list(APPEND MAIN_SRCS
+        "modes/earth/earth_model.cpp"
+        "modes/earth/earth_texture.cpp"
+        "modes/earth/earth_daynight.cpp"
+        "modes/earth/earth_atmosphere.cpp"
+        "modes/earth/earth_renderer.cpp"
+        "modes/earth/earth_overlay.cpp"
+        "modes/earth/earth_geo.cpp"
+        "modes/earth/earth_scene.cpp"
+    )
+    list(APPEND MAIN_INCLUDES "modes/earth")
+    set(MODE_EARTH_ENABLED 1)
+endif()
+
 # --- Mode: text overlay -----------------------------------------------------
 if(CONFIG_SNOWGLOBE_FEATURE_TEXT)
     list(APPEND MAIN_SRCS
@@ -142,7 +158,10 @@ endif()
 # (web page/API and emotion bubble). Within the compiled model, whether it is
 # selectable at runtime still comes from the littlefs manifest
 # /model/<id>.json (data/model/<id>.json).
-if(CONFIG_SNOWGLOBE_MODEL_DOG)
+if(CONFIG_SNOWGLOBE_MODEL_EARTH)
+    set(SNOWGLOBE_MODEL_ID "earth")
+    # Earth is a separate display mode: no diorama model is compiled.
+elseif(CONFIG_SNOWGLOBE_MODEL_DOG)
     set(SNOWGLOBE_MODEL_ID "dog")
     list(APPEND MAIN_SRCS
         "models/model_dog/src/model_dog.cpp"
@@ -168,8 +187,8 @@ else()
     list(APPEND MAIN_INCLUDES "models/model_house/include")
 endif()
 
-message(STATUS "SnowGlobe Kconfig model: ${SNOWGLOBE_MODEL_ID} (house=${CONFIG_SNOWGLOBE_MODEL_HOUSE} dog=${CONFIG_SNOWGLOBE_MODEL_DOG} tree=${CONFIG_SNOWGLOBE_MODEL_TREE} standee=${CONFIG_SNOWGLOBE_MODEL_STANDEE})")
-message(STATUS "SnowGlobe Kconfig modes: weather=${MODE_WEATHER_ENABLED} (provider openmeteo=${CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO}) text=${MODE_TEXT_ENABLED} timed_text=${MODE_TIMED_TEXT_ENABLED} files=${MODE_FILES_ENABLED} dog=${CONFIG_SNOWGLOBE_MODEL_DOG}")
+message(STATUS "SnowGlobe Kconfig mode/model: ${SNOWGLOBE_MODEL_ID} (house=${CONFIG_SNOWGLOBE_MODEL_HOUSE} dog=${CONFIG_SNOWGLOBE_MODEL_DOG} tree=${CONFIG_SNOWGLOBE_MODEL_TREE} standee=${CONFIG_SNOWGLOBE_MODEL_STANDEE} earth=${CONFIG_SNOWGLOBE_MODEL_EARTH})")
+message(STATUS "SnowGlobe Kconfig modes: weather=${MODE_WEATHER_ENABLED} (provider openmeteo=${CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO}) earth=${MODE_EARTH_ENABLED} text=${MODE_TEXT_ENABLED} timed_text=${MODE_TIMED_TEXT_ENABLED} files=${MODE_FILES_ENABLED} dog=${CONFIG_SNOWGLOBE_MODEL_DOG}")
 
 idf_component_register(
     SRCS ${MAIN_SRCS}
@@ -209,13 +228,13 @@ target_compile_definitions(${SHAPOGFX_LIB} PRIVATE
     "SHAPOGFX3D_HOT_ATTR=__attribute__((section(\".iram1.gfx3d\")))"
     SHAPOGFX3D_HOT_INSTANTIATE=1)
 
-# LittleFS resource partition image: built from a staging directory that only
-# contains the resources of Kconfig-selected modes:
-#   - model/<selected-model>.json   (selected diorama model manifest)
-#   - text/                         (only with CONFIG_SNOWGLOBE_FEATURE_TEXT)
-#   - timed_text/                   (only with CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT)
-#   - standee/                      (only with CONFIG_SNOWGLOBE_MODEL_STANDEE)
-#   - config/ and unscoped root files are always carried over.
+# LittleFS resource partition image. Every display mode owns its own source
+# directory under data/modes/<mode>/ and only the selected mode is staged:
+#   data/modes/<house|dog|tree|standee>/model/<id>.json -> /model/<id>.json
+#   data/modes/snowglobe/common/{text,timed_text}/      -> /text, /timed_text
+#   data/modes/standee/standee/                         -> /standee
+#   data/modes/earth/earth/                             -> /earth
+#   data/config and unscoped root files are always carried over.
 # The staging tree is rebuilt at CMake configure time; edits under data/ are
 # tracked via CMAKE_CONFIGURE_DEPENDS so the image is regenerated.
 set(LITTLEFS_DATA_DIR "${CMAKE_CURRENT_LIST_DIR}/../data")
@@ -246,31 +265,41 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             file(COPY "${LITTLEFS_DATA_DIR}/config/" DESTINATION "${LITTLEFS_STAGE_DIR}/config")
         endif()
 
-        # Selected diorama model: only its manifest goes into the image.
-        if(EXISTS "${LITTLEFS_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json")
-            file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/model")
-            file(COPY "${LITTLEFS_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json"
-                 DESTINATION "${LITTLEFS_STAGE_DIR}/model")
+        if(CONFIG_SNOWGLOBE_MODEL_EARTH)
+            # Earth mode owns only its own littlefs directory.
+            set(EARTH_DATA_DIR "${LITTLEFS_DATA_DIR}/modes/earth/earth")
+            if(EXISTS "${EARTH_DATA_DIR}")
+                file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/earth")
+                file(COPY "${EARTH_DATA_DIR}/" DESTINATION "${LITTLEFS_STAGE_DIR}/earth")
+            else()
+                message(WARNING "${EARTH_DATA_DIR} not found; the littlefs image will omit the Earth textures")
+            endif()
         else()
-            message(WARNING "data/model/${SNOWGLOBE_MODEL_ID}.json not found; the littlefs image will omit the model manifest")
-        endif()
-
-        # Mode-owned resource directories are bound only when that mode is
-        # selected in Kconfig (data/<mode>/ matches modes/<mode>/).
-        if(CONFIG_SNOWGLOBE_FEATURE_TEXT AND EXISTS "${LITTLEFS_DATA_DIR}/text")
-            file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/text")
-            file(COPY "${LITTLEFS_DATA_DIR}/text/" DESTINATION "${LITTLEFS_STAGE_DIR}/text")
-        endif()
-        if(CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT AND EXISTS "${LITTLEFS_DATA_DIR}/timed_text")
-            file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/timed_text")
-            file(COPY "${LITTLEFS_DATA_DIR}/timed_text/" DESTINATION "${LITTLEFS_STAGE_DIR}/timed_text")
-        endif()
-        if(CONFIG_SNOWGLOBE_MODEL_STANDEE AND EXISTS "${LITTLEFS_DATA_DIR}/standee")
-            file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/standee")
-            file(COPY "${LITTLEFS_DATA_DIR}/standee/" DESTINATION "${LITTLEFS_STAGE_DIR}/standee")
+            # Snowglobe mode: selected diorama manifest + its common overlays.
+            set(MODE_DATA_DIR "${LITTLEFS_DATA_DIR}/modes/${SNOWGLOBE_MODEL_ID}")
+            if(EXISTS "${MODE_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json")
+                file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/model")
+                file(COPY "${MODE_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json"
+                     DESTINATION "${LITTLEFS_STAGE_DIR}/model")
+            else()
+                message(WARNING "${MODE_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json not found; the littlefs image will omit the model manifest")
+            endif()
+            set(SNOWGLOBE_COMMON_DIR "${LITTLEFS_DATA_DIR}/modes/snowglobe/common")
+            if(CONFIG_SNOWGLOBE_FEATURE_TEXT AND EXISTS "${SNOWGLOBE_COMMON_DIR}/text")
+                file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/text")
+                file(COPY "${SNOWGLOBE_COMMON_DIR}/text/" DESTINATION "${LITTLEFS_STAGE_DIR}/text")
+            endif()
+            if(CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT AND EXISTS "${SNOWGLOBE_COMMON_DIR}/timed_text")
+                file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/timed_text")
+                file(COPY "${SNOWGLOBE_COMMON_DIR}/timed_text/" DESTINATION "${LITTLEFS_STAGE_DIR}/timed_text")
+            endif()
+            if(CONFIG_SNOWGLOBE_MODEL_STANDEE AND EXISTS "${LITTLEFS_DATA_DIR}/modes/standee/standee")
+                file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/standee")
+                file(COPY "${LITTLEFS_DATA_DIR}/modes/standee/standee/" DESTINATION "${LITTLEFS_STAGE_DIR}/standee")
+            endif()
         endif()
     endif()
-    message(STATUS "SnowGlobe littlefs data staged at ${LITTLEFS_STAGE_DIR}")
+    message(STATUS "SnowGlobe littlefs data staged for mode '${SNOWGLOBE_MODEL_ID}' at ${LITTLEFS_STAGE_DIR}")
 endif()
 
 littlefs_create_partition_image(littlefs "${LITTLEFS_STAGE_DIR}" FLASH_IN_PROJECT)

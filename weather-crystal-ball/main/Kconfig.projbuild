@@ -26,33 +26,33 @@ menu "SnowGlobe Application"
     endchoice
 
     choice SNOWGLOBE_MODEL
-        prompt "Diorama model compiled into the firmware"
+        prompt "Display mode / diorama model compiled into the firmware"
         default SNOWGLOBE_MODEL_HOUSE
         help
-            Only the selected diorama model implementation under
-            main/models/model_<id>/ is compiled into the firmware. Switch it
-            here (or with tools/snowglobe_cli.py config set model <id>) and
-            rebuild to change the display mode; the dog mode also compiles its
-            exclusive mode folder main/modes/dog/ (web page, API and emotion
-            bubble). Only the selected model's littlefs manifest
-            /model/<id>.json (data/model/<id>.json) is bound into the littlefs
-            image; manifests for models that are not compiled in are never
-            packed, and if the compiled model's manifest is missing, boot
-            falls back to the compiled model.
+            Selects the single display mode this firmware is built for:
+              house / dog / tree / standee: the snow globe / diorama mode
+                (main/modes/snowglobe + main/models/model_<id>)
+              earth: the separate 3D Earth globe mode (main/modes/earth)
+            Only the Kconfig options of the selected mode are shown below.
+            Rebuild after switching; this is a compile-time mode choice, not a
+            runtime toggle.
 
         config SNOWGLOBE_MODEL_HOUSE
-            bool "Snowy cottage (house)"
+            bool "Snow globe: snowy cottage (house)"
         config SNOWGLOBE_MODEL_DOG
-            bool "Animated dog (dog)"
+            bool "Snow globe: animated dog (dog)"
         config SNOWGLOBE_MODEL_TREE
-            bool "Four-season tree (tree)"
+            bool "Snow globe: four-season tree (tree)"
         config SNOWGLOBE_MODEL_STANDEE
-            bool "Chibi display stand (standee)"
+            bool "Snow globe: chibi display stand (standee)"
+        config SNOWGLOBE_MODEL_EARTH
+            bool "Earth 3D globe (separate mode)"
     endchoice
 
     menu "Feature switches"
         choice SNOWGLOBE_WEATHER_SOURCE
             prompt "Weather source (mutually exclusive)"
+            depends on !SNOWGLOBE_MODEL_EARTH
             default SNOWGLOBE_FEATURE_WEATHER
             help
                 Choose either the real weather feature (Open-Meteo fetch, HUD
@@ -106,6 +106,7 @@ menu "SnowGlobe Application"
 
         config SNOWGLOBE_FEATURE_TEXT
             bool "Text overlay mode (floating text script, web page)"
+            depends on !SNOWGLOBE_MODEL_EARTH
             default y
             help
                 Compile the text overlay mode from main/modes/text/: its 2D
@@ -147,6 +148,7 @@ menu "SnowGlobe Application"
 
         config SNOWGLOBE_FEATURE_TIMED_TEXT
             bool "Timed text messages (configure on the web page)"
+            depends on !SNOWGLOBE_MODEL_EARTH
             default y
             help
                 Periodically show a one-line banner of user-configured text
@@ -160,6 +162,7 @@ menu "SnowGlobe Application"
 
         config SNOWGLOBE_FEATURE_FILES
             bool "Model & file manager web page (littlefs upload/delete)"
+            depends on !SNOWGLOBE_MODEL_EARTH
             default y
             help
                 Compile the "模型与文件" web portal module from

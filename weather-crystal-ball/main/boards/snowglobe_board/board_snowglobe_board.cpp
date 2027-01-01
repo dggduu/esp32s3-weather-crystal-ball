@@ -477,6 +477,7 @@ void SnowglobeBoard::run(const App &app) {
     in.pointer = pollPointer();
     in.buttons = 0;
     in.keys = pollKeys();
+    in.keyHeld = (key_ != nullptr) && key_->pressed();
     if (in.keys != KEY_NONE || (key_ && key_->pressed()) || in.pointer.down) {
       lastActivityUs_ = t0;
     }

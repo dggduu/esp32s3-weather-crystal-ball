@@ -419,15 +419,9 @@ bool Hud::init(int width, int height) {
   return true;
 }
 
-void Hud::show() {
-  if (!ready_ || open_) return;
-  open_ = true;
-  dirty_ = true;
-}
+void Hud::onShow() { dirty_ = true; }
 
-void Hud::hide() {
-  if (!open_) return;
-  open_ = false;
+void Hud::onHide() {
   if (slideT_ < 1.0f) {
     slideT_ = 1.0f;
     dirty_ = true;
@@ -746,7 +740,7 @@ void Hud::drawHud(Graphics2D &g) {
   g.clearTextEffects();
 }
 
-void Hud::draw(Graphics2D &g, int y, int rows) const {
+void Hud::draw(Graphics2D &g, int y, int rows) {
   if (!ready_ || !texReady_ || progress_ <= 0.0f) return;
   const float e = ease(progress_);
   const int dy = bandTopPx_ + (int)std::lround((1.0f - e) * (float)surfaceH_);

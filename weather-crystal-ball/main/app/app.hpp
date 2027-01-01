@@ -58,6 +58,7 @@ struct Frame {
   Pointer pointer;   // the touch panel, if the board has one
   uint16_t buttons;  // held now: a combination of Button
   uint32_t keys;     // Key bits for this frame (touch-key boards)
+  bool keyHeld;      // TouchKey still pressed (for long-hold pickup detection)
 };
 
 // Once at start-up, for a screen of width x height pixels

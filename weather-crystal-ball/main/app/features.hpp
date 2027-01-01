@@ -61,4 +61,23 @@
 #define CONFIG_SNOWGLOBE_TEST_MODE 0
 #endif
 
+// Earth is a separate compile-time display mode selected by the same
+// "Display mode / diorama model" choice. Snowglobe-only features are forced
+// off so only Earth-related options remain in menuconfig and the firmware.
+#ifndef CONFIG_SNOWGLOBE_MODEL_EARTH
+#define CONFIG_SNOWGLOBE_MODEL_EARTH 0
+#endif
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+#undef CONFIG_SNOWGLOBE_FEATURE_WEATHER
+#define CONFIG_SNOWGLOBE_FEATURE_WEATHER 0
+#undef CONFIG_SNOWGLOBE_FEATURE_TEXT
+#define CONFIG_SNOWGLOBE_FEATURE_TEXT 0
+#undef CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
+#define CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT 0
+#undef CONFIG_SNOWGLOBE_FEATURE_FILES
+#define CONFIG_SNOWGLOBE_FEATURE_FILES 0
+#undef CONFIG_SNOWGLOBE_TEST_MODE
+#define CONFIG_SNOWGLOBE_TEST_MODE 0
+#endif
+
 #endif  // APP_FEATURES_HPP

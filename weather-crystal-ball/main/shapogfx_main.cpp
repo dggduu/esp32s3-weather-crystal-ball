@@ -185,6 +185,7 @@ extern "C" void app_main(void) {
     f.pointer = app::Pointer{p.down, p.x, p.y, false};
     f.buttons = in.buttons;
     f.keys = in.keys;
+    f.keyHeld = in.keyHeld;
     app::update(f);
   };
   a.draw = app::draw;

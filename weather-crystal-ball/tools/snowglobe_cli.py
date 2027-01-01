@@ -151,12 +151,13 @@ CONFIG_KEYS = {
         },
     },
     "model": {
-        "help": "diorama model compiled into firmware (Kconfig): house | dog | tree | standee (rebuild after changing; runtime availability still needs littlefs /model/<id>.json)",
+        "help": "display mode / diorama model compiled into firmware (Kconfig): house | dog | tree | standee | earth (rebuild after changing)",
         "choices": {
             "house": "CONFIG_SNOWGLOBE_MODEL_HOUSE",
             "dog": "CONFIG_SNOWGLOBE_MODEL_DOG",
             "tree": "CONFIG_SNOWGLOBE_MODEL_TREE",
             "standee": "CONFIG_SNOWGLOBE_MODEL_STANDEE",
+            "earth": "CONFIG_SNOWGLOBE_MODEL_EARTH",
         },
     },
     "weather": {"help": "weather feature on/off (Open-Meteo)", "bool": "CONFIG_SNOWGLOBE_FEATURE_WEATHER"},
@@ -313,7 +314,7 @@ def cmd_config(args):
                 raise SystemExit(f"invalid value '{val}' for {args.name}; choices: {', '.join(meta['choices'])}")
             for name, sym in meta["choices"].items():
                 lines = sdk_set(lines, sym, name == val)
-            if args.name == "model":
+            if args.name == "model" and val != "earth":
                 # Runtime availability comes from littlefs /model/<id>.json;
                 # make sure the local staging manifest exists for this model.
                 titles = {"house": "雪屋", "dog": "小狗", "tree": "四季树", "standee": "立牌"}
@@ -333,14 +334,38 @@ def cmd_config(args):
     raise SystemExit("usage: config show|options|get KEY|set KEY VALUE")
 
 
-# --- littlefs resource staging (./data) -------------------------------------
+# --- littlefs resource staging (./data/modes/<mode>/...) --------------------
+# Each display mode owns its source directory under data/modes/:
+#   data/modes/<house|dog|tree|standee>/model/<id>.json -> /model/<id>.json
+#   data/modes/snowglobe/common/{text,timed_text}/     -> /text, /timed_text
+#   data/modes/standee/standee/                        -> /standee
+#   data/modes/earth/earth/                            -> /earth
+# data_path() keeps the historical runtime-relative names ("model/x.json",
+# "text/y.json", ...) and maps them to the per-mode source locations.
 def data_path(*parts):
+    if not parts:
+        return DATA_ROOT
+    head, rest = parts[0], parts[1:]
+    if head == "text":
+        return os.path.join(DATA_ROOT, "modes", "snowglobe", "common", "text", *rest)
+    if head == "timed_text":
+        return os.path.join(DATA_ROOT, "modes", "snowglobe", "common", "timed_text", *rest)
+    if head == "standee":
+        return os.path.join(DATA_ROOT, "modes", "standee", "standee", *rest)
+    if head == "model":
+        if rest:
+            mid = os.path.splitext(rest[0])[0]
+            return os.path.join(DATA_ROOT, "modes", mid, "model", *rest)
+        return os.path.join(DATA_ROOT, "modes")
     return os.path.join(DATA_ROOT, *parts)
 
 
 def ensure_data_dirs():
-    for sub in ("text", "timed_text", "standee", "model", "config"):
-        os.makedirs(data_path(sub), exist_ok=True)
+    for d in (data_path("text"), data_path("timed_text"), data_path("standee"),
+              data_path("config"), os.path.join(DATA_ROOT, "modes", "earth", "earth")):
+        os.makedirs(d, exist_ok=True)
+    for mid in ("house", "dog", "tree", "standee"):
+        os.makedirs(os.path.dirname(data_path("model", f"{mid}.json")), exist_ok=True)
 
 
 def write_text_resource(rid, title, lines):
@@ -671,8 +696,8 @@ def cmd_resource(args):
                 print(f"selected model on device: {rid}")
             else:
                 if not os.path.isfile(data_path("model", f"{rid}.json")):
-                    raise SystemExit(f"model manifest not found: model/{rid}.json "
-                                     f"(add data/model/{rid}.json to enable it)")
+                    raise SystemExit(f"model manifest not found: modes/{rid}/model/{rid}.json "
+                                     f"(add data/modes/{rid}/model/{rid}.json to enable it)")
                 p = write_selection_local("model", rid)
                 print(f"selected model in {p}: {rid}")
             return

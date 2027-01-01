@@ -71,6 +71,13 @@ CONFIG_SHAPOGFX2D_ANTIALIAS=y
 
 # ShapoGFX: 3D snowglobe, RGB565_SWAPPED only (reduces code size).
 CONFIG_SHAPOGFX3D_SHADER=y
+
+# Display mode / diorama model compiled into the firmware. Earth is a separate
+# compile-time mode selected by the same choice as the snowglobe models:
+# change it in menuconfig ("Display mode / diorama model") or with
+# tools/snowglobe_cli.py config set model <house|dog|tree|standee|earth>.
+CONFIG_SNOWGLOBE_MODEL_EARTH=y
+# CONFIG_SNOWGLOBE_MODEL_HOUSE is not set
 # Skinning is needed by the animated dog model (rig::Instance).
 CONFIG_SHAPOGFX3D_SKIN=y
 CONFIG_SHAPOGFX_FORMAT_GRAY1=n

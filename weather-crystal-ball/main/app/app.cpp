@@ -53,7 +53,9 @@
 #include "storage.hpp"
 #include "weather_service.hpp"
 // Only the Kconfig-selected diorama model is compiled into the firmware.
-#if defined(CONFIG_SNOWGLOBE_MODEL_DOG)
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+// Earth mode compiles no diorama model.
+#elif defined(CONFIG_SNOWGLOBE_MODEL_DOG)
 #include "model_dog.hpp"
 #elif defined(CONFIG_SNOWGLOBE_MODEL_TREE)
 #include "model_tree.hpp"
@@ -66,6 +68,9 @@
 #include "dog_bubble.hpp"
 #endif
 #include "snowglobe.hpp"
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+#include "earth_scene.hpp"
+#endif
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
 #include "text_scene.hpp"
 #include "text_store.hpp"
@@ -80,6 +85,10 @@ namespace {
 
 SnowGlobe globe;
 Hud hud;
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+EarthScene earth;
+bool earthReady = false;
+#endif
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
 TextScene textScene;
 bool textReady = false;
@@ -129,7 +138,9 @@ void setPendingSelect(ResourceKind kind, const char *id) {
 // The single diorama model compiled into this firmware (Kconfig choice
 // SNOWGLOBE_MODEL under "Diorama model compiled into the firmware").
 const ModelDescriptor *compiledModelDescriptor() {
-#if defined(CONFIG_SNOWGLOBE_MODEL_DOG)
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+  return nullptr;
+#elif defined(CONFIG_SNOWGLOBE_MODEL_DOG)
   return &dogModelDescriptor();
 #elif defined(CONFIG_SNOWGLOBE_MODEL_TREE)
   return &treeModelDescriptor();
@@ -1091,7 +1102,13 @@ int textCurrentLine() {
 bool dogAction(const char *name) { return globe.modelAction(name); }
 
 const char *dogModelName() { return globe.modelId(); }
-const char *activeModeId() { return globe.modelId(); }
+const char *activeModeId() {
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+  return "earth";
+#else
+  return globe.modelId();
+#endif
+}
 
 int dogActionCount() {
   const Model *m = globe.activeModel();
@@ -1129,6 +1146,27 @@ void setup(int width, int height) {
     const float mount[3][3] = {{s, 0, 0}, {0, s, 0}, {0, 0, s}};
     orbitCam.setMountMatrix(mount);
   }
+
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+  // Earth is a separate compile-time display mode: only the Earth scene and
+  // the provisioning/SNTP path are initialized; the snowglobe, HUD, weather
+  // HUD, text/timed-text/file features and diorama models are not.
+  earthReady = earth.init(width, height);
+#if CONFIG_SNOWGLOBE_FEATURE_PROVISION
+  provReady = provision.init(width, height);
+  const bool earthSavedCreds = net::hasSavedCredentials();
+  scene = provReady ? (earthSavedCreds ? Scene::Connecting : Scene::Provisioning)
+                    : Scene::Main;
+#else
+  provReady = false;
+  scene = Scene::Main;
+#endif
+  ready = earthReady;
+  hooks.command = command;
+  hooks.netBusy = netBusy;
+  std::printf("earth: mode %s (%dx%d)\n", earthReady ? "ready" : "init failed", width, height);
+  return;
+#endif
 
   // Register the compiled model when its littlefs manifest (/model/*.json)
   // exists before the scene is built; the compiled model is registered as a
@@ -1380,6 +1418,9 @@ void update(const Frame &frame) {
                   (double)orbitCam.biasYawDps());
     }
     globe.setCameraOrbit(orbitCam.yawRad(), orbitCam.pitchRad());
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+    earth.setCameraOrbit(orbitCam.yawRad(), orbitCam.pitchRad());
+#endif
   }
 
   // Boot flow (only with the Provisioning feature):
@@ -1418,27 +1459,61 @@ void update(const Frame &frame) {
 
   updatePerturb(dt);
 
-  // Touch-key hold timing from board:
+  // A touch held for more than 5 s means the user picked the crystal ball up
+  // and is waving it: no HUD/overlay is shown for the rest of that hold.
+  static float keyHoldSec = 0.0f;
+  keyHoldSec = frame.keyHeld ? (keyHoldSec + dt) : 0.0f;
+  const bool holdSuppressHud = frame.keyHeld && keyHoldSec > 5.0f;
+
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+  // Earth mode: separate compile-time mode with its own HUD (EarthHud, derived
+  // from HudBase). Touch mapping:
+  //   short press : toggle auto-rotation
+  //   long press  : toggle the centered information overlay (auto-closes)
+  //   hold > 5 s  : treat as picked up / waving, hide the overlay and do not
+  //                 show it again until the key is released
+  if (earthReady) {
+    if (frame.keys & KEY_RELEASE) earth.noteActivity();
+    if (!holdSuppressHud) {
+      if (frame.keys & KEY_SHORT) {
+        earth.toggleAutoRotate();
+        earth.noteActivity();
+        std::printf("earth: auto-rotate %s (short press)\n",
+                    earth.autoRotate() ? "on" : "off");
+      }
+      if (frame.keys & KEY_LONG) {
+        earth.toggleOverlay();
+        earth.noteActivity();
+        std::printf("earth: overlay %s (long press)\n",
+                    earth.overlayVisible() ? "on" : "off");
+      }
+    } else if (earth.overlayVisible()) {
+      earth.hideOverlay();
+      std::printf("earth: overlay hidden (hold >5s, picked up)\n");
+    }
+    earth.update(dt);
+  }
+  return;
+#endif
+
+  // Touch-key hold timing from board (snowglobe mode):
   //   HUD hidden (default): short press (<0.8 s) = start / replay the text
   //                         overlay (falls back to next gallery image when the
   //                         script is empty);
   //                         long press (0.8 s hold) = show HUD.
   //   HUD visible:          short press = next city;
   //                         3 s hold = IMU recalibration (zero-bias + view zero);
-  //                         6 s without key activity = auto-hide HUD.
+  //                         inactivity timeout = auto-hide HUD (HudBase::tick).
   static bool hudOpenedOnHold = false;
-  static float hudIdle = 0.0f;
-  constexpr float HUD_IDLE_TIMEOUT_S = 6.0f;
 
   if (frame.keys & KEY_RELEASE) {
     hudOpenedOnHold = false;
-    if (hud.visible()) hudIdle = 0.0f;
+    if (hud.visible()) hud.noteActivity();
   }
   if (frame.keys & KEY_LONG) {
-    if (!hud.visible()) {
+    if (!hud.visible() && !holdSuppressHud) {
       hud.show();
       hudOpenedOnHold = true;
-      hudIdle = 0.0f;
       std::printf("snowglobe: hud on (long press)\n");
     }
   }
@@ -1454,7 +1529,7 @@ void update(const Frame &frame) {
       std::printf("snowglobe: hud city %s (short press)\n", hud.cityName());
 #endif
 #endif
-      hudIdle = 0.0f;
+      hud.noteActivity();
 #if defined(CONFIG_SNOWGLOBE_DOG_TOUCH) && CONFIG_SNOWGLOBE_DOG_TOUCH
     } else if (!std::strcmp(globe.modelId(), "dog")) {
       // Dog model active: one short press calls the dog, two within 0.45 s
@@ -1493,20 +1568,19 @@ void update(const Frame &frame) {
   if (frame.keys & KEY_LONG3S) {
     if (hud.visible() && !hudOpenedOnHold) {
       orbitCam.recalibrate();
-      hudIdle = 0.0f;
+      hud.noteActivity();
       std::printf("snowglobe: IMU recalibrating + view zero (hold 3s)\n");
     }
   }
-  if (hud.visible()) {
-    hudIdle += dt;
-    if (hudIdle >= HUD_IDLE_TIMEOUT_S) {
+  if (holdSuppressHud) {
+    if (hud.visible()) {
       hud.hide();
-      hudIdle = 0.0f;
       hudOpenedOnHold = false;
-      std::printf("snowglobe: hud off (6s idle timeout)\n");
+      std::printf("snowglobe: hud off (hold >5s, picked up)\n");
     }
-  } else {
-    hudIdle = 0.0f;
+  } else if (hud.tick(dt)) {
+    hudOpenedOnHold = false;
+    std::printf("snowglobe: hud off (auto close)\n");
   }
 
 #if CONFIG_SNOWGLOBE_TEST_MODE
@@ -1605,6 +1679,12 @@ void update(const Frame &frame) {
 
 void draw(g2::Graphics2D &g, int y, int rows, int core) {
   if (!ready) return;
+#if CONFIG_SNOWGLOBE_MODEL_EARTH
+  if (scene == Scene::Main && earthReady) {
+    earth.draw(g, y, rows, core);
+    return;
+  }
+#endif
   if (scene == Scene::Main) {
     globe.draw(g, y, rows, core);
 #if defined(CONFIG_SNOWGLOBE_DOG_BUBBLE) && CONFIG_SNOWGLOBE_DOG_BUBBLE

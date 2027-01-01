@@ -24,12 +24,13 @@
 
 #include <cstdint>
 
+#include "hud_base.hpp"
 #include "shapoco/gfx2d/graphics2d.hpp"
 #include "weather.hpp"
 
 namespace app {
 
-class Hud {
+class Hud : public HudBase {
  public:
   static constexpr int MAX_CITIES = 8;
 
@@ -57,19 +58,13 @@ class Hud {
   void update(float dt, bool clockValid, int hour, int minute);
 
   // Draw one strip of the screen (the same strip app::draw() is drawing).
-  void draw(shapoco::gfx2d::Graphics2D &g, int y, int rows) const;
+  void draw(shapoco::gfx2d::Graphics2D &g, int y, int rows) override;
 
   // Battery indicator centered at the top: valid=false hides it (board without
   // battery sensing or reading not ready yet). volts is the measured VBAT.
   void setBattery(bool valid, float volts);
 
-  bool visible() const { return open_; }
-  void show();
-  void hide();
-  void toggle() {
-    if (open_) hide();
-    else show();
-  }
+  bool canShow() const override { return ready_; }
 
   // Test mode: supply a fixed demo city list that is not overwritten by
   // city_store / weather cache and does not write city_store on switch. The
@@ -90,6 +85,8 @@ class Hud {
   bool ready() const { return ready_; }
 
  private:
+  void onShow() override;
+  void onHide() override;
   void rebuild();
   void drawHud(shapoco::gfx2d::Graphics2D &g);
   void clipArt(shapoco::gfx2d::Graphics2D &g, float x, float y, float w, float h);
@@ -99,7 +96,6 @@ class Hud {
   int bandTopPx_ = 0, surfaceH_ = 0;
   bool ready_ = false;
 
-  bool open_ = false;
   bool testMode_ = false;
   float progress_ = 0.0f;  // 0 hidden .. 1 shown
 
