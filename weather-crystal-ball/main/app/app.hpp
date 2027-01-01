@@ -157,8 +157,8 @@ int textCurrentLine();
 bool dogAction(const char *name);
 const char *dogModelName();
 // Current display mode = active diorama model id ("house", "tree", "standee",
-// "dog", ...). Web modules tagged with a mode are only shown in the portal
-// while that mode is active.
+// "dog", ...). Web modules tagged with a mode are only shown in
+// the portal while that mode is active.
 const char *activeModeId();
 int dogActionCount();
 const char *dogActionName(int index);

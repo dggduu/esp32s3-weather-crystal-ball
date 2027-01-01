@@ -908,6 +908,7 @@ def build_parser():
     sp.add_argument("action", nargs="?")
     sp.set_defaults(func=cmd_dog)
 
+
     sp = sub.add_parser("file", help="littlefs files on the device: ls/upload/download/delete/mkdir")
     fsub = sp.add_subparsers(dest="faction", required=True)
     fp = fsub.add_parser("ls", help="list a directory on the device")

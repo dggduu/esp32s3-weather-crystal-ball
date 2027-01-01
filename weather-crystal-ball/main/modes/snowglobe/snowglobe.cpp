@@ -1654,6 +1654,7 @@ void SnowGlobe::updateModelParticles(float dt) {
   mctx.hour = hour_;
   mctx.snowfall = snowfall_;
   const float ft = clampf(ease(seasonFadeT_), 0.0f, 1.0f);
+
   const int sFrom = (int)fromSeason_;
   const int sTo = (int)toSeason_;
   for (int i = 0; i < (int)ModelSeason::Count; i++) mctx.seasonWeights[i] = 0.0f;
