@@ -4,13 +4,15 @@
 
 # 电子水晶球 · Weather Crystal Ball
 
-**基于 ESP32-S3 的圆形屏桌面摆件：可转动的 3D 雪景球、实时天气与时钟、手机网页配网管理，以及海景灯塔智能助手状态指示**
+**基于 ESP32-S3 的圆形屏桌面摆件：可转动的 3D 雪景球、实时天气与时钟、手机网页配网管理**
+
+</div>
 
 仓库包含三个可独立编译的子工程：
 
 | 子工程                                             | 说明                            | 文档                                     |
 | ----------------------------------------------- | ----------------------------- | -------------------------------------- |
-| [`weather-crystal-ball/`](weather-crystal-ball) | 主固件：3D 场景、天气时钟、配网与网页管理        | [详细文档](weather-crystal-ball/README.md) |
+| [`weather-crystal-ball/`](weather-crystal-ball) | 主固件：3D 场景、天气时钟、配网与网页管理        | —                                      |
 | [`board-selftest/`](board-selftest)             | 硬件自检固件：逐项验证屏幕、无线、传感器、喇叭、触摸与电池 | [详细文档](board-selftest/README.md)       |
 | [`touchkey-tune/`](touchkey-tune)               | 触摸按键调试工具：实时波形、在线调参、Wi-Fi 干扰测试 | [详细文档](touchkey-tune/README.md)        |
 
@@ -34,7 +36,6 @@
 - **实时天气**：对接 Open-Meteo 公开接口，中文城市名自动地理编码，支持多城市切换，每 300 秒刷新。
 - **手机网页配网**：首次上电自建 `SnowGlobe-Setup` 热点与强制门户，连上手机即可配置；局域网内用 `http://snowglobe.local` 管理。
 - **文字与定时提醒**：屏幕叠加文字，支持打字机、渐显、涟漪、符文解码等进出动画；可设置每天固定时刻的提醒。
-- **海景灯塔 Agent 状态**：把灯塔当作电脑端智能助手的状态指示灯，等待对话、等待确认、任务完成、出错四种状态对应不同的灯室颜色、光束、海面与浪花；等待确认时圆屏边缘显示倒计时圆弧。
 - **触摸与省电**：单击切换城市（信息栏隐藏时播放叠加文字），长按弹出信息栏，按住 3 秒重校姿态传感器；低电量自动降亮度，可选空闲休眠。
 - **资源管理**：立牌 `.sst` 模型、文字脚本、定时文字存放在 LittleFS 分区，网页或命令行上传后立即生效。
 
@@ -46,7 +47,6 @@
 | `tree`       | 四季树  | 挂满装饰的松树，随季节变化        |
 | `dog`        | 小狗   | 会做动作的小狗，配套网页动作面板     |
 | `standee`    | 立牌   | 由任意图片生成的 Q 版立牌       |
-| `lighthouse` | 海景灯塔 | 灯塔、程序化海面与光束，联动智能助手状态 |
 
 > 模型在编译时选定，每次固件只打包一个模型及其专属网页；切换模型需重新编译烧写。
 
@@ -100,13 +100,13 @@ idf.py menuconfig
 | 配置项                                        | 可选值                                                    |
 | ------------------------------------------ | ------------------------------------------------------ |
 | `Target board`                             | `snowglobe_prod_board`（量产板，默认）、`snowglobe_board`（旧调试板） |
-| `Diorama model compiled into the firmware` | `house`、`tree`、`dog`、`standee`、`lighthouse`            |
+| `Diorama model compiled into the firmware` | `house`、`tree`、`dog`、`standee`                         |
 | `Feature switches`                         | 天气、时间、文字浮层、定时文字、文件管理、配网                                |
 
 也可以直接用命令行工具修改：
 
 ```sh
-python3 tools/snowglobe_cli.py config set model lighthouse
+python3 tools/snowglobe_cli.py config set model dog
 python3 tools/snowglobe_cli.py config show
 ```
 
@@ -159,13 +159,12 @@ python3 tools/snowglobe_cli.py status                              # 设备状�
 python3 tools/snowglobe_cli.py config set model dog                # 修改编译配置
 python3 tools/snowglobe_cli.py text set --line "你好" --duration 4000 --play
 python3 tools/snowglobe_cli.py timed-text set --enable --entry "08:00=记得喝水"
-python3 tools/snowglobe_cli.py agent waiting_confirm --countdown 30
 python3 tools/snowglobe_cli.py file ls                             # 查看设备文件
 python3 tools/snowglobe_cli.py resource sync                       # 上传 data/ 下的资源
 python3 tools/img2standee.py --input 你的图片.png                   # 图片转立牌模型
 ```
 
-其他辅助脚本：`tools/img2standee_batch.py` 批量生成立牌，`tools/make_fonts.py` 生成点阵字体，`tools/make_dog_model.py` 与 `tools/make_lighthouse_model.py` 重新生成模型头文件，`tools/host_lighthouse/` 在电脑上离线渲染灯塔预览图。
+其他辅助脚本：`tools/img2standee_batch.py` 批量生成立牌，`tools/make_fonts.py` 生成点阵字体，`tools/make_dog_model.py` 重新生成狗狗模型头文件。
 
 ## 项目结构
 
@@ -175,9 +174,9 @@ esp32s3-weather-crystal-ball/
 │   ├── main/
 │   │   ├── app/                   画面合成与交互主循环
 │   │   ├── boards/                板级实现：snowglobe_prod_board、snowglobe_board
-│   │   ├── models/                场景模型：house、tree、dog、standee、lighthouse
+│   │   ├── models/                场景模型：house、tree、dog、standee
 │   │   ├── modes/                 显示模式与内嵌网页：snowglobe、weather、text、
-│   │   │                          timed_text、files、dog、agent
+│   │   │                          timed_text、files、dog
 │   │   ├── network/               Wi-Fi 配网、强制门户、mDNS、SNTP
 │   │   ├── weather/               天气服务，weathers/openmeteo 为数据源
 │   │   ├── storage/               LittleFS 资源读写
@@ -185,9 +184,8 @@ esp32s3-weather-crystal-ball/
 │   │   └── CMakeLists.txt / Kconfig.projbuild
 │   ├── components/                第三方组件：shapo-gfx、esp_lcd_st77916、touchkey
 │   ├── data/                      打包进 LittleFS 的初始资源（模型清单、文字、定时文字）
-│   ├── tools/                     命令行工具、资源生成脚本、host_lighthouse 桌面预览
-│   ├── partitions.csv             4 MB app + 4032 KB littlefs
-│   └── README.md                  主固件详细技术文档
+│   ├── tools/                     命令行工具、资源生成脚本
+│   └── partitions.csv             4 MB app + 4032 KB littlefs
 ├── board-selftest/                硬件自检固件
 ├── touchkey-tune/                 触摸按键调试工具
 └── README.md
@@ -224,13 +222,10 @@ idf.py -p COM5 flash monitor
 - **触摸不灵敏或误触**：用 `touchkey-tune/` 观察波形并调整阈值与消抖，再写回 `board_config.h` 重新编译。
 - **放置一段时间后黑屏**：开启了空闲休眠，轻触按键即可唤醒。
 
-更多排查细节见 [weather-crystal-ball/README.md](weather-crystal-ball/README.md)。
-
 ## 文档
 
 | 文档                                                                                           | 内容                                |
 | -------------------------------------------------------------------------------------------- | --------------------------------- |
-| [weather-crystal-ball/README.md](weather-crystal-ball/README.md)                             | 主固件功能、接口定义、网页与 HTTP API、资源管理、排查方法 |
 | [board-selftest/README.md](board-selftest/README.md)                                         | 自检项判定标准、硬件引脚表                     |
 | [touchkey-tune/README.md](touchkey-tune/README.md)                                           | 触摸调参、串口命令、Wi-Fi 干扰测试              |
 | [weather-crystal-ball/THIRD\_PARTY\_NOTICES.md](weather-crystal-ball/THIRD_PARTY_NOTICES.md) | 第三方组件授权说明                         |
