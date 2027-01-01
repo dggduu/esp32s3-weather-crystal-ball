@@ -177,10 +177,26 @@ void TextScene::prepareLine(int i) {
 void TextScene::update(float dt) {
   time_ += dt;
   tick_ = (uint32_t)(time_ * 8.0f);
-  if (!playing_) {
-    if (rev_ != text::revision()) reload();
-    return;
+  // A saved script bumps text::revision(). Reload it even while playing so
+  // saving from the web page takes effect immediately (restarting the new
+  // script from line 0 when playback was active).
+  if (rev_ != text::revision()) {
+    const bool wasPlaying = playing_;
+    reload();
+    if (wasPlaying) {
+      if (script_.count > 0) {
+        playing_ = true;
+        idx_ = 0;
+        lineT_ = 0.0f;
+        prepareLine(0);
+      } else {
+        playing_ = false;
+        idx_ = 0;
+        lineT_ = 0.0f;
+      }
+    }
   }
+  if (!playing_) return;
   if (idx_ < 0 || idx_ >= script_.count) {
     playing_ = false;
     return;
@@ -342,54 +358,6 @@ void TextScene::draw(g2::Graphics2D &g, int y, int rows, int core) const {
     }
     const int py = (int)std::lround(lineY0_ + dy);
     g.drawChar(px, py, drawCode);
-  }
-  g.setOpacity(255);
-  g.clearTextEffects();
-}
-
-void TextScene::drawBanner(g2::Graphics2D &g, int y, int rows, int width,
-                           const char *text, float elapsed, float duration) {
-  if (!text || !*text) return;
-  const float fadeIn = 0.35f, fadeOut = 0.55f;
-  float a = 1.0f;
-  if (elapsed < fadeIn) a = elapsed / fadeIn;
-  if (elapsed > duration - fadeOut) a = (duration - elapsed) / fadeOut;
-  a = clampf(a, 0.0f, 1.0f);
-  if (a <= 0.01f) return;
-  g.setBlendMode(g2::BlendMode::ALPHA);
-  g.setAntialias(true);
-  g.setOpacity(255);
-  g.clearTextEffects();
-  g.setFont(&fonts::Sarasa21);
-  int codes[TEXT_MAX_BYTES] = {};
-  int n = decodeUtf8(text, codes, TEXT_MAX_BYTES);
-  int totalW = 0;
-  for (int i = 0; i < n; i++) totalW += advanceOf(g, codes[i]);
-  const int maxW = width - 28;
-  if (totalW > maxW) {
-    g.setFont(&fonts::Sarasa12);
-    totalW = 0;
-    for (int i = 0; i < n; i++) totalW += advanceOf(g, codes[i]);
-  }
-  const g2::TextMetrics m = g.textMetrics(text);
-  const int cx = width / 2;
-  const int cy = 302;
-  const int bx = cx - totalW / 2 - 12;
-  const int bw = totalW + 24;
-  const int bh = m.inkHeight + 18;
-  const int by = cy - bh / 2;
-  const int panelA = (int)(a * 165.0f);
-  g.setOpacity(255);
-  g.fillRoundRect(bx, by, bw, bh, 10, g2::makeColor(8, 12, 24, panelA));
-  const int reveal = (int)clampf(elapsed / 0.8f, 0.0f, 1.0f) * n;
-  g.setTextColor(g2::makeColor(245, 250, 255, 255));
-  g.setAntialias(false);
-  int px = cx - totalW / 2;
-  const int py = cy - (int)(0.5f * (float)m.inkHeight) - m.inkY;
-  for (int i = 0; i < n && i < reveal; i++) {
-    g.setOpacity((int)(a * 255.0f));
-    g.drawChar(px, py, codes[i]);
-    px += advanceOf(g, codes[i]);
   }
   g.setOpacity(255);
   g.clearTextEffects();

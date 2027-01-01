@@ -4,6 +4,8 @@
 // Files live on the littlefs partition mounted at /littlefs (see
 // main/storage). Uploads are streamed straight to flash (raw request body,
 // path in the query string) so no large RAM buffer is needed.
+// Resource kinds belonging to modes that were not selected in Kconfig are
+// hidden from the page and rejected by the select API.
 
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include <new>
 
 #include "app.hpp"
+#include "features.hpp"
 #include "json_lite.hpp"
 #include "model.hpp"
 #include "storage.hpp"
@@ -306,11 +309,14 @@ esp_err_t handleResourcesGet(httpd_req_t *req) {
     j.add("\",\"active\":%s}", !std::strcmp(d->id, modelSel) ? "true" : "false");
   }
   j.add("],\"standee\":{\"files\":[");
-
-  const app::Model *standee = findModelByDescriptorId("standee");
   char files[32][storage::kMaxName];
-  const int fileCount = storage::listFiles("/standee", ".sst", files, 32);
+  char ids[32][storage::kMaxName];
+  (void)files;  // used by the mode blocks below when their Kconfig switch is on
+  (void)ids;
   char activeName[64] = {};
+#if CONFIG_SNOWGLOBE_MODEL_STANDEE
+  const app::Model *standee = findModelByDescriptorId("standee");
+  const int fileCount = storage::listFiles("/standee", ".sst", files, 32);
   if (standee && standee->imageIndex() >= 0) {
     std::snprintf(activeName, sizeof(activeName), "%s", standee->imageName());
   }
@@ -338,15 +344,16 @@ esp_err_t handleResourcesGet(httpd_req_t *req) {
                 ? "true"
                 : "false");
   }
+#endif
   j.add("],\"active\":\"");
   j.addEscaped(activeName);
   j.add("\"},\"text\":{\"files\":[");
 
   char textSel[storage::kMaxName] = {};
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
   storage::getSelection("text", textSel, sizeof(textSel), "default");
-  char ids[32][storage::kMaxName];
-  int n = storage::listFiles("/text", ".json", files, 32);
-  for (int i = 0; i < n && i < 32; i++) {
+  const int textCount = storage::listFiles("/text", ".json", files, 32);
+  for (int i = 0; i < textCount && i < 32; i++) {
     std::memcpy(ids[i], files[i], sizeof(ids[i]));
     ids[i][sizeof(ids[i]) - 1] = 0;
     char *dot = std::strrchr(ids[i], '.');
@@ -356,14 +363,16 @@ esp_err_t handleResourcesGet(httpd_req_t *req) {
     j.addEscaped(ids[i]);
     j.add("\",\"active\":%s}", !std::strcmp(ids[i], textSel) ? "true" : "false");
   }
+#endif
   j.add("],\"active\":\"");
   j.addEscaped(textSel);
   j.add("\"},\"timed_text\":{\"files\":[");
 
   char timedSel[storage::kMaxName] = {};
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
   storage::getSelection("timed_text", timedSel, sizeof(timedSel), "default");
-  n = storage::listFiles("/timed_text", ".json", files, 32);
-  for (int i = 0; i < n && i < 32; i++) {
+  const int timedCount = storage::listFiles("/timed_text", ".json", files, 32);
+  for (int i = 0; i < timedCount && i < 32; i++) {
     std::memcpy(ids[i], files[i], sizeof(ids[i]));
     ids[i][sizeof(ids[i]) - 1] = 0;
     char *dot = std::strrchr(ids[i], '.');
@@ -373,6 +382,7 @@ esp_err_t handleResourcesGet(httpd_req_t *req) {
     j.addEscaped(ids[i]);
     j.add("\",\"active\":%s}", !std::strcmp(ids[i], timedSel) ? "true" : "false");
   }
+#endif
   j.add("],\"active\":\"");
   j.addEscaped(timedSel);
   j.add("\"},\"storage\":{\"total\":%u,\"used\":%u,\"mounted\":%s}}",
@@ -409,6 +419,7 @@ esp_err_t handleResourcesSelect(httpd_req_t *req) {
     return web::sendJson(req, HTTPD_200, "{\"ok\":true}");
   }
   if (!std::strcmp(k, "standee")) {
+#if CONFIG_SNOWGLOBE_MODEL_STANDEE
     const app::Model *standee = findModelByDescriptorId("standee");
     bool found = false;
     if (standee) {
@@ -422,16 +433,24 @@ esp_err_t handleResourcesSelect(httpd_req_t *req) {
     if (!found) return web::sendErrorJson(req, HTTPD_400, "立牌资源不存在");
     app::requestResourceSelect(app::ResourceKind::Standee, rid);
     return web::sendJson(req, HTTPD_200, "{\"ok\":true}");
+#else
+    return web::sendErrorJson(req, HTTPD_400, "立牌模式未启用");
+#endif
   }
   if (!std::strcmp(k, "text")) {
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
     char rel[128];
     std::snprintf(rel, sizeof(rel), "/text/%s.json", rid);
     if (!storage::exists(rel)) return web::sendErrorJson(req, HTTPD_400, "文字脚本不存在");
     storage::setSelection("text", rid);
     app::requestResourceSelect(app::ResourceKind::Text, rid);
     return web::sendJson(req, HTTPD_200, "{\"ok\":true}");
+#else
+    return web::sendErrorJson(req, HTTPD_400, "文字模式未启用");
+#endif
   }
   if (!std::strcmp(k, "timed_text")) {
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
     char rel[128];
     std::snprintf(rel, sizeof(rel), "/timed_text/%s.json", rid);
     if (!storage::exists(rel)) {
@@ -440,6 +459,9 @@ esp_err_t handleResourcesSelect(httpd_req_t *req) {
     storage::setSelection("timed_text", rid);
     app::requestResourceSelect(app::ResourceKind::TimedText, rid);
     return web::sendJson(req, HTTPD_200, "{\"ok\":true}");
+#else
+    return web::sendErrorJson(req, HTTPD_400, "定时文字模式未启用");
+#endif
   }
   return web::sendErrorJson(req, HTTPD_400, "未知资源类型");
 }

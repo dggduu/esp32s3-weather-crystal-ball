@@ -62,6 +62,17 @@ const Provider *findProvider(const char *name) {
   return nullptr;
 }
 
+const Provider *activeProvider() {
+  if (g_providerCount <= 0) return nullptr;
+  if (!g_instances[0]) g_instances[0] = g_providers[0].create();
+  return g_instances[0];
+}
+
+const char *activeProviderName() {
+  if (g_providerCount <= 0 || !g_providers[0].name) return "none";
+  return g_providers[0].name;
+}
+
 bool cachePut(const char *cityId, const Report &report) {
   if (!cityId || !*cityId) return false;
   taskENTER_CRITICAL(&g_cacheMux);

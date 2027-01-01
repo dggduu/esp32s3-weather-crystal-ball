@@ -47,7 +47,9 @@
 #include "model.hpp"
 #include "network.hpp"
 #include "orbit_camera.hpp"
+#if CONFIG_SNOWGLOBE_FEATURE_PROVISION
 #include "provision_scene.hpp"
+#endif
 #include "storage.hpp"
 #include "weather_service.hpp"
 // Only the Kconfig-selected diorama model is compiled into the firmware.
@@ -64,9 +66,13 @@
 #include "dog_bubble.hpp"
 #endif
 #include "snowglobe.hpp"
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
 #include "text_scene.hpp"
 #include "text_store.hpp"
+#endif
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
 #include "timed_text.hpp"
+#endif
 
 namespace app {
 
@@ -74,8 +80,12 @@ namespace {
 
 SnowGlobe globe;
 Hud hud;
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
 TextScene textScene;
 bool textReady = false;
+std::atomic<bool> textPlayReq{false};
+std::atomic<bool> textStopReq{false};
+#endif
 #if CONFIG_SNOWGLOBE_FEATURE_PROVISION
 ProvisionScene provision;
 #endif
@@ -896,9 +906,14 @@ void command(const char *line) {
       std::printf("snowglobe: hud [off|next|prev|city NAME]\n");
     }
   } else if (!std::strncmp(line, "play", 4) && (line[4] == 0 || line[4] == ' ')) {
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
     textPlay();
     std::printf("snowglobe: text overlay play (%d lines)\n", textScene.lineCount());
+#else
+    std::printf("snowglobe: text mode disabled\n");
+#endif
   } else if (!std::strncmp(line, "text", 4) && (line[4] == 0 || line[4] == ' ')) {
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
     const char *arg = line + 4;
     while (*arg == ' ') arg++;
     if (!*arg || !std::strcmp(arg, "status")) {
@@ -917,7 +932,11 @@ void command(const char *line) {
     } else {
       std::printf("snowglobe: text [play|stop|reload|status]\n");
     }
+#else
+    std::printf("snowglobe: text mode disabled\n");
+#endif
   } else if (!std::strncmp(line, "timed", 5) && (line[5] == 0 || line[5] == ' ')) {
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
     const char *arg = line + 5;
     while (*arg == ' ') arg++;
     TimedTextConfig tc;
@@ -925,8 +944,8 @@ void command(const char *line) {
     if (!std::strcmp(arg, "on")) {
       tc.enabled = true;
       timedText().set(tc);
-      std::printf("snowglobe: timed text on (%d messages, every %u min)\n", tc.count,
-                  (unsigned)tc.intervalMin);
+      std::printf("snowglobe: timed text on (%d scheduled times, %u s)\n",
+                  tc.count, (unsigned)tc.durationSec);
     } else if (!std::strcmp(arg, "off")) {
       tc.enabled = false;
       timedText().set(tc);
@@ -938,10 +957,13 @@ void command(const char *line) {
       timedText().activeBanner(banner, sizeof(banner), elapsed, duration);
       std::printf("snowglobe: timed text show '%s'\n", banner);
     } else {
-      std::printf("snowglobe: timed %s, %d messages, every %u min for %u s\n",
-                  tc.enabled ? "on" : "off", tc.count, (unsigned)tc.intervalMin,
+      std::printf("snowglobe: timed %s, %d scheduled times, %u s each\n",
+                  tc.enabled ? "on" : "off", tc.count,
                   (unsigned)tc.durationSec);
     }
+#else
+    std::printf("snowglobe: timed text mode disabled\n");
+#endif
   } else if (!std::strncmp(line, "dog", 3) && (line[3] == 0 || line[3] == ' ')) {
     const char *arg = line + 3;
     while (*arg == ' ') arg++;
@@ -1037,15 +1059,34 @@ bool setSeason(const char *nameOrNext) { return globe.setSeasonByName(nameOrNext
 void setImu(const ImuSample &s) { publishImu(s); }
 
 void textPlay() {
-  if (textReady) textScene.start();
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
+  textStopReq.store(false, std::memory_order_relaxed);
+  textPlayReq.store(true, std::memory_order_relaxed);
+#endif
 }
 
 void textStop() {
-  if (textReady) textScene.stop();
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
+  textPlayReq.store(false, std::memory_order_relaxed);
+  textStopReq.store(true, std::memory_order_relaxed);
+#endif
 }
 
-bool textPlaying() { return textReady && textScene.playing(); }
-int textCurrentLine() { return textReady ? textScene.currentLine() : -1; }
+bool textPlaying() {
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
+  return textReady && textScene.playing();
+#else
+  return false;
+#endif
+}
+
+int textCurrentLine() {
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
+  return textReady ? textScene.currentLine() : -1;
+#else
+  return -1;
+#endif
+}
 
 bool dogAction(const char *name) { return globe.modelAction(name); }
 
@@ -1116,7 +1157,9 @@ void setup(int width, int height) {
                 globe.modelId(), globe.modelCount());
   }
   hudReady = hud.init(width, height);
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
   textReady = textScene.init(width, height);
+#endif
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
   timedText().init();
 #endif
@@ -1246,9 +1289,11 @@ void applyPendingSelect() {
     }
     case ResourceKind::Text: {
       storage::setSelection("text", req.id);
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
       if (textReady) textScene.stop();
       text::clearSaved();  // drop NVS override, bumps revision -> TextScene reloads
       std::printf("snowglobe: text resource -> %s\n", req.id);
+#endif
       break;
     }
     case ResourceKind::TimedText: {
@@ -1285,7 +1330,9 @@ void applyStorageChanges() {
   const Model *m = modelAt(globe.modelIndex());
   if (m) m->reloadAssets();
   // Text resources may have been replaced: let an idle TextScene reload.
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
   text::bumpRevision();
+#endif
 }
 
 void update(const Frame &frame) {
@@ -1423,6 +1470,7 @@ void update(const Frame &frame) {
         std::printf("snowglobe: dog call (short press)\n");
       }
 #endif
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
     } else if (CONFIG_SNOWGLOBE_TEXT_CLICK_PLAY && textReady && textScene.lineCount() > 0) {
       // Hidden HUD: short press starts / replays the text overlay on top of
       // the 3D scene (one line at a time). Disable with
@@ -1430,6 +1478,7 @@ void update(const Frame &frame) {
       textScene.start();
       std::printf("snowglobe: text overlay play (short press, %d lines)\n",
                   textScene.lineCount());
+#endif
     } else {
       // No text script: cycle the active model's image set (standee gallery).
       const Model *m = modelAt(globe.modelIndex());
@@ -1516,10 +1565,29 @@ void update(const Frame &frame) {
 #endif
   globe.setLocalHour((float)gDogHour);
 
-  if (textReady) textScene.update(dt);
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
+  if (textReady) {
+    // Play/stop requests arrive from the HTTP task: apply them on the render
+    // task so playback never races with update()/draw().
+    if (textStopReq.exchange(false, std::memory_order_relaxed)) textScene.stop();
+    if (textPlayReq.exchange(false, std::memory_order_relaxed)) textScene.start();
+    textScene.update(dt);
+  }
+#endif
   globe.update(dt, fx, perturb);
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
-  timedText().update(dt);
+  {
+    std::tm now = {};
+    int hh = -1, mm = -1;
+    uint32_t dayKey = 0;
+    if (platform::localTime(now)) {
+      hh = now.tm_hour;
+      mm = now.tm_min;
+      dayKey = (uint32_t)((now.tm_year + 1900) * 10000 +
+                          (now.tm_mon + 1) * 100 + now.tm_mday);
+    }
+    timedText().update(dt, hh, mm, dayKey);
+  }
 #endif
 
   frames++;
@@ -1553,14 +1621,18 @@ void draw(g2::Graphics2D &g, int y, int rows, int core) {
 #endif
     if (hudReady) hud.draw(g, y, rows);
     // Text script is a 2D floating overlay drawn directly on the 3D scene.
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
     if (textReady && textScene.playing()) textScene.draw(g, y, rows, core);
-    if (CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT) {
+#endif
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
+    {
       char banner[TIMED_TEXT_MAX_BYTES] = {};
       float elapsed = 0.0f, duration = 0.0f;
       if (timedText().activeBanner(banner, sizeof(banner), elapsed, duration)) {
-        TextScene::drawBanner(g, y, rows, 360, banner, elapsed, duration);
+        drawTimedTextBanner(g, y, rows, 360, banner, elapsed, duration);
       }
     }
+#endif
     return;
   }
 #if CONFIG_SNOWGLOBE_FEATURE_PROVISION

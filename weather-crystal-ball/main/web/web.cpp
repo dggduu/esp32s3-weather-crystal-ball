@@ -23,8 +23,10 @@
 #include "weather_service.hpp"
 
 extern "C" {
+#if CONFIG_SNOWGLOBE_FEATURE_PROVISION
 extern const char provision_html_start[] asm("_binary_provision_html_start");
 extern const char provision_html_end[] asm("_binary_provision_html_end");
+#endif
 extern const char station_shell_html_start[] asm("_binary_station_shell_html_start");
 extern const char station_shell_html_end[] asm("_binary_station_shell_html_end");
 }
@@ -58,9 +60,15 @@ const char *moduleIdFromUri(const char *uri) {
 }
 
 esp_err_t handleRoot(httpd_req_t *req) {
+#if CONFIG_SNOWGLOBE_FEATURE_PROVISION
   const bool station = net::status().stationMode;
   const char *data = station ? station_shell_html_start : provision_html_start;
   const size_t len = (size_t)((station ? station_shell_html_end : provision_html_end) - data);
+#else
+  // Provisioning is not compiled in: the portal root is always the shell.
+  const char *data = station_shell_html_start;
+  const size_t len = (size_t)(station_shell_html_end - station_shell_html_start);
+#endif
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return httpd_resp_send(req, data, (ssize_t)len);

@@ -48,7 +48,7 @@ uint32_t parseColor(const json_lite::Document *doc, const json_lite::Node *n, ui
 esp_err_t handleTextGet(httpd_req_t *req) {
   app::TextScript script;
   app::text::effectiveScript(script);
-  const size_t cap = 12288;
+  const size_t cap = 16384;
   char *buf = (char *)std::malloc(cap);
   if (!buf) return web::sendErrorJson(req, HTTPD_500, "out of memory");
   web::JsonBuf j(buf, cap);
@@ -76,7 +76,7 @@ esp_err_t handleTextGet(httpd_req_t *req) {
 }
 
 esp_err_t handleTextPost(httpd_req_t *req) {
-  const size_t cap = 8192;
+  const size_t cap = 16384;
   char *body = (char *)std::malloc(cap);
   if (!body) return web::sendErrorJson(req, HTTPD_500, "out of memory");
   json_lite::Document *doc = nullptr;

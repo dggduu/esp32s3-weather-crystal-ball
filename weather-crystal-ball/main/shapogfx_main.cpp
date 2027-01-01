@@ -21,7 +21,12 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "storage.hpp"
+// Only the Kconfig-selected weather provider is compiled and registered.
+#if CONFIG_SNOWGLOBE_FEATURE_WEATHER && !CONFIG_SNOWGLOBE_SNOW_ONLY
+#if defined(CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO)
 #include "weather_openmeteo.hpp"
+#endif
+#endif
 #include "weather_service.hpp"
 #if CONFIG_MBEDTLS_HARDWARE_SHA
 #include "soc/soc_caps.h"
@@ -30,14 +35,24 @@
 #endif
 #endif
 
-// Feature web modules (registered into the web portal before net::init()).
+// Feature/mode web modules (registered into the web portal before net::init()).
+// Each mode lives in main/modes/<mode>/ and is only linked when its Kconfig
+// switch selected it (see main/CMakeLists.txt).
+#if CONFIG_SNOWGLOBE_FEATURE_WEATHER
 void registerWeatherWebModule();
+#endif
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
 void registerTextWebModule();
+#endif
+#if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
 void registerTimedTextWebModule();
+#endif
 #if CONFIG_SNOWGLOBE_MODEL_DOG
 void registerDogWebModule();
 #endif
+#if CONFIG_SNOWGLOBE_FEATURE_FILES
 void registerFilesWebModule();
+#endif
 
 #ifndef APP_CONFIG_NO_FRAME_YIELD
 #define APP_CONFIG_NO_FRAME_YIELD 0
@@ -115,18 +130,27 @@ extern "C" void app_main(void) {
   board::registerBoard(board::snowglobeProdBoardDescriptor());
 #endif
 #if CONFIG_SNOWGLOBE_FEATURE_WEATHER && !CONFIG_SNOWGLOBE_SNOW_ONLY
+#if defined(CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO)
   weather::registerProvider(weather_openmeteo::descriptor());
 #endif
-  // Each display mode / feature registers its own web portal module.
+#endif
+  // Each display mode / feature registers its own web portal module; the call
+  // is compiled only when that mode was selected in Kconfig.
+#if CONFIG_SNOWGLOBE_FEATURE_WEATHER
   registerWeatherWebModule();
+#endif
+#if CONFIG_SNOWGLOBE_FEATURE_TEXT
   registerTextWebModule();
+#endif
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
   registerTimedTextWebModule();
 #endif
 #if CONFIG_SNOWGLOBE_MODEL_DOG
   registerDogWebModule();
 #endif
+#if CONFIG_SNOWGLOBE_FEATURE_FILES
   registerFilesWebModule();
+#endif
   // Reserve the LCD strip DMA buffers from internal RAM before Wi-Fi, mDNS
   // and HTTP allocate their internal buffers (they fragment the heap and
   // PSRAM DMA for the panel underflows at 40 MHz QSPI).

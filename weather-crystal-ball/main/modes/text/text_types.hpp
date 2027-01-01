@@ -1,7 +1,7 @@
 #ifndef APP_TEXT_TYPES_HPP
 #define APP_TEXT_TYPES_HPP
 
-// Shared data model for the text display mode and the timed-text feature.
+// Data model for the text overlay mode.
 
 #include <cstdint>
 

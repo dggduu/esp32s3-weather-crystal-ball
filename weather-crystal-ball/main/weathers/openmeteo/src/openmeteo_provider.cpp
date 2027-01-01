@@ -532,6 +532,16 @@ class OpenMeteoProvider : public weather::Provider {
     return true;
   }
 
+  int searchCities(const char *query, weather::GeoResult *out, int maxOut,
+                   char *err, size_t errSize) const override {
+    return weather_openmeteo::searchCities(query, out, maxOut, err, errSize);
+  }
+
+  bool geocode(const char *query, weather::GeoResult &out, char *err,
+               size_t errSize) const override {
+    return weather_openmeteo::geocode(query, out, err, errSize);
+  }
+
 };
 
 weather::Provider *createProvider() {

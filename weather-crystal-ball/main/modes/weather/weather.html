@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>雪景球 · 城市与天气</title>
 <style>
 :root{--el-color-primary:#409eff;--el-color-primary-light:#ecf5ff;--el-color-success:#67c23a;--el-color-warning:#e6a23c;--el-color-danger:#f56c6c;--el-text-primary:#303133;--el-text-regular:#606266;--el-text-secondary:#909399;--el-border:#dcdfe6;--el-border-light:#ebeef5;--el-fill:#f5f7fa;--el-bg:#ffffff;}
@@ -66,6 +66,39 @@ tr.selected td{background:#f0f7ff}
 .toast.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
 .toast.info{background:var(--el-color-primary-light);border:1px solid #d9ecff;color:#337ecc}
 .footer{color:var(--el-text-secondary);font-size:12px;text-align:center;margin-top:4px}
+@media (max-width:640px){
+  .wrap{padding:12px 10px 28px}
+  .header{gap:8px;margin-bottom:10px}
+  .header h1{font-size:18px}
+  .status{gap:6px;width:100%}
+  .card-head{flex-wrap:wrap;padding:12px 14px;gap:8px}
+  .card-head>div{width:100%;display:flex;gap:8px}
+  .card-head>div .btn{flex:1}
+  .table-wrap{overflow:visible}
+  table,thead,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tbody{padding:0 10px}
+  tr{margin:10px 0 0;border:1px solid var(--el-border-light);border-radius:6px;padding:6px 10px;background:#fff}
+  tr:last-child{margin-bottom:10px}
+  tr:hover td{background:transparent}
+  tr.selected{border-color:#b3d8ff;background:#f0f7ff}
+  tr.selected td{background:transparent}
+  td{border:0;padding:4px 0;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+  td::before{font-size:11px;color:var(--el-text-secondary);line-height:1.4}
+  td:nth-child(1)::before{content:"城市"}
+  td:nth-child(2)::before{content:"经纬度"}
+  td:nth-child(3)::before{content:"当前天气"}
+  td:nth-child(4)::before{content:"操作"}
+  td:nth-child(4)>div{width:100%}
+  .chips{gap:4px}
+  .chip{white-space:normal}
+  .overlay{padding:10px}
+  .dialog{max-height:90vh;overflow-y:auto}
+  .dialog-head{padding:14px 14px 4px}
+  .dialog-body{padding:10px 14px 6px}
+  .dialog-foot{padding:8px 14px 14px}
+  .footer{line-height:1.7;padding:0 4px}
+}
 </style>
 </head>
 <body>
@@ -84,7 +117,7 @@ tr.selected td{background:#f0f7ff}
 
   <div class="card">
     <div class="card-head">
-      <span class="title">Open-Meteo 天气城市</span>
+      <span class="title" id="pageTitle">天气城市</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button id="refreshBtn" class="btn" type="button">刷新天气</button>
         <button id="addBtn" class="btn primary" type="button">+ 添加城市</button>
@@ -96,7 +129,7 @@ tr.selected td{background:#f0f7ff}
           <thead><tr>
             <th style="min-width:120px">城市</th>
             <th style="min-width:120px">经纬度</th>
-            <th id="thWeather" style="min-width:200px">当前天气 (Open-Meteo)</th>
+            <th id="thWeather" style="min-width:200px">当前天气</th>
             <th style="min-width:210px">操作</th>
           </tr></thead>
           <tbody id="rows"></tbody>
@@ -105,7 +138,7 @@ tr.selected td{background:#f0f7ff}
       <div id="empty" class="empty" style="display:none">暂无城市，点击右上角“添加城市”</div>
     </div>
   </div>
-  <p class="footer">mDNS: <span class="mono" id="mdns">http://snowglobe.local</span> · <span id="footTime">设备时间由阿里云 SNTP 同步</span> · <span id="footWeather">天气由 Open-Meteo HTTPS 提供</span></p>
+  <p class="footer">mDNS: <span class="mono" id="mdns">http://snowglobe.local</span> · <span id="footTime">设备时间由阿里云 SNTP 同步</span> · <span id="footWeather">天气由当前天气来源提供</span></p>
 </div>
 
 <div id="overlay" class="overlay">
@@ -155,11 +188,19 @@ function renderStatus(){
   else { t.className='badge off'; t.textContent='时间未同步'; }
   const weatherOn = status.featureWeather !== false;
   const timeOn = status.featureTime !== false;
+  const providerId = status.weatherProvider && status.weatherProvider !== 'none' ? status.weatherProvider : '';
+  const providerLabel = ({'open-meteo':'Open-Meteo'})[providerId] || providerId || '未注册天气来源';
   if(!weatherOn){
+    $('pageTitle').textContent='天气城市';
     $('refreshBtn').style.display='none';
+    $('addBtn').style.display='none';
     $('thWeather').textContent='天气功能已关闭';
     $('thWeather').className='muted';
     $('footWeather').textContent='天气功能已关闭';
+  } else {
+    $('pageTitle').textContent=providerLabel+' 天气城市';
+    $('thWeather').textContent='当前天气 ('+providerLabel+')';
+    $('footWeather').textContent='天气由 '+providerLabel+' 提供';
   }
   if(!timeOn){
     t.className='badge off';
@@ -285,7 +326,7 @@ $('searchBtn').onclick=async()=>{
   const name=$('fName').value.trim();
   if(!name){ toast('请输入城市名称','err'); return; }
   const b=$('searchBtn'); b.disabled=true; b.textContent='正在查询…';
-  const box=$('candList'); box.style.display='block'; box.innerHTML='<div class="empty" style="padding:14px">正在从 Open-Meteo 查询候选城市…</div>';
+  const box=$('candList'); box.style.display='block'; box.innerHTML='<div class="empty" style="padding:14px">正在查询候选城市…</div>';
   try{
     const j=await api('/api/cities/search?q='+encodeURIComponent(name));
     renderCandidates(j.results||[]);

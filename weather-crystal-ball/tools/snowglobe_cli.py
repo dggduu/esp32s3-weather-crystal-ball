@@ -10,8 +10,8 @@ Device commands (default host http://snowglobe.local, or --host http://192.168.7
   text set --file script.json [--play]
   text set --line "你好" --line "世界" --duration 4000 --in fade --out fade --pos center
   timed-text get | show
-  timed-text set [--enable|--disable] [--interval 10] [--duration 8] --message "记得喝水" ...
-  timed-text set --file messages.txt
+  timed-text set [--enable|--disable] [--duration 8] --entry "08:00=记得喝水" ...
+  timed-text set --file schedule.txt|timed.json
   dog [list | ACTION]              (sit spin wag bark bow shake dance stretch jump run trot)
 
 LittleFS files on the device (/littlefs):
@@ -26,7 +26,7 @@ Local littlefs staging (./data -> littlefs image, kinds: text timed_text image s
   resource new text <id> --file script.json [--title T --author A]
   resource new text <id> --line "你好" --line "世界" --duration 4000 --in ripple [--no-shadow]
   resource new timed_text <id> --file timed.json
-  resource new timed_text <id> --interval 10 --duration-sec 8 --message "记得喝水"
+  resource new timed_text <id> --duration-sec 8 --entry "08:00=记得喝水" --entry "21:00=准备睡觉"
   resource new image <id> --image ref/ref.png [--extra "--texture-size 256"]
   resource new sequence <id> --input-dir tools/standee_images [--extra "--texture-size 256"]
   resource select [--device] model|text|timed_text|standee <id>
@@ -160,9 +160,17 @@ CONFIG_KEYS = {
         },
     },
     "weather": {"help": "weather feature on/off (Open-Meteo)", "bool": "CONFIG_SNOWGLOBE_FEATURE_WEATHER"},
+    "weather-provider": {
+        "help": "weather provider compiled into firmware (only visible/used in weather mode): openmeteo",
+        "choices": {
+            "openmeteo": "CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO",
+        },
+    },
     "snow-only": {"help": "snow-only mode on/off (mutually exclusive with weather)", "bool": "CONFIG_SNOWGLOBE_SNOW_ONLY"},
     "time": {"help": "SNTP time feature on/off", "bool": "CONFIG_SNOWGLOBE_FEATURE_TIME"},
-    "timed-text": {"help": "timed text messages feature on/off", "bool": "CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT"},
+    "text": {"help": "text overlay mode on/off (modes/text, html + littlefs text data)", "bool": "CONFIG_SNOWGLOBE_FEATURE_TEXT"},
+    "timed-text": {"help": "timed text mode on/off (modes/timed_text, html + littlefs timed_text data)", "bool": "CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT"},
+    "files": {"help": "model & file manager web page on/off (modes/files)", "bool": "CONFIG_SNOWGLOBE_FEATURE_FILES"},
     "text-click": {"help": "single TouchKey click starts the text overlay on/off", "bool": "CONFIG_SNOWGLOBE_TEXT_CLICK_PLAY"},
     "fixed-time": {"help": "fixed time of day when Time is disabled: dawn|day|dusk|night", "choices": {
         "dawn": "CONFIG_SNOWGLOBE_FIXED_TIME_DAWN",
@@ -276,6 +284,11 @@ def cmd_config(args):
                 if on:
                     lines = sdk_set(lines, "CONFIG_SNOWGLOBE_SNOW_ONLY", False)
                     lines = sdk_set(lines, "CONFIG_SNOWGLOBE_WEATHER_DISABLED", False)
+                    # Re-enabling weather needs one provider selected (the
+                    # Kconfig choice is hidden while weather is off).
+                    provider_syms = CONFIG_KEYS["weather-provider"]["choices"].values()
+                    if not any(sdk_value(lines, sym) == "y" for sym in provider_syms):
+                        lines = sdk_set(lines, "CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO", True)
                 else:
                     lines = sdk_set(lines, "CONFIG_SNOWGLOBE_SNOW_ONLY", False)
                     lines = sdk_set(lines, "CONFIG_SNOWGLOBE_WEATHER_DISABLED", True)
@@ -283,12 +296,18 @@ def cmd_config(args):
             if args.name == "time" and not on:
                 # Test mode demos time slots, so it needs the Time feature.
                 lines = sdk_set(lines, "CONFIG_SNOWGLOBE_TEST_MODE", False)
+            if args.name == "text" and not on:
+                # Click-to-play only exists with the text overlay mode compiled.
+                lines = sdk_set(lines, "CONFIG_SNOWGLOBE_TEXT_CLICK_PLAY", False)
             if args.name == "test-mode" and on:
                 # Test mode requires both weather and time features.
                 lines = sdk_set(lines, "CONFIG_SNOWGLOBE_FEATURE_WEATHER", True)
                 lines = sdk_set(lines, "CONFIG_SNOWGLOBE_SNOW_ONLY", False)
                 lines = sdk_set(lines, "CONFIG_SNOWGLOBE_WEATHER_DISABLED", False)
                 lines = sdk_set(lines, "CONFIG_SNOWGLOBE_FEATURE_TIME", True)
+                provider_syms = CONFIG_KEYS["weather-provider"]["choices"].values()
+                if not any(sdk_value(lines, sym) == "y" for sym in provider_syms):
+                    lines = sdk_set(lines, "CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO", True)
         else:
             if val not in meta["choices"]:
                 raise SystemExit(f"invalid value '{val}' for {args.name}; choices: {', '.join(meta['choices'])}")
@@ -334,16 +353,98 @@ def write_text_resource(rid, title, lines):
     return path
 
 
-def write_timed_text_resource(rid, title, enabled, interval, duration, messages):
+def timed_default_times():
+    return [(8, 0), (12, 0), (18, 0), (20, 0), (9, 30), (14, 0), (16, 0), (22, 0)]
+
+
+def normalize_schedule_entry(time_str, text):
+    """Return {'time':'HH:MM','text':...} or None when invalid."""
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(time_str or ""))
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        return None
+    s = str(text or "").strip()
+    if not s:
+        return None
+    return {"time": f"{h:02d}:{mi:02d}", "text": s}
+
+
+def parse_entry_arg(spec):
+    if "=" not in str(spec):
+        raise SystemExit(f"invalid --entry '{spec}' (expected HH:MM=TEXT)")
+    t, text = str(spec).split("=", 1)
+    e = normalize_schedule_entry(t, text)
+    if not e:
+        raise SystemExit(f"invalid --entry '{spec}' (expected HH:MM=TEXT, 00:00-23:59)")
+    return e
+
+
+def messages_to_entries(messages):
+    out = []
+    for i, msg in enumerate(messages):
+        if i >= len(timed_default_times()):
+            break
+        h, mi = timed_default_times()[i]
+        e = normalize_schedule_entry(f"{h:02d}:{mi:02d}", msg)
+        if e:
+            out.append(e)
+    return out
+
+
+def load_schedule_file(path):
+    """Return (entries, enabled_or_None, duration_or_None)."""
+    with open(path, "r", encoding="utf-8") as f:
+        raw = f.read()
+    enabled = None
+    duration = None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        entries = []
+        plain = []
+        for ln in raw.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            m = re.match(r"^(\d{1,2}:\d{2})\s*[=\s]\s*(.+)$", s)
+            if m:
+                e = normalize_schedule_entry(m.group(1), m.group(2))
+                if e:
+                    entries.append(e)
+            else:
+                plain.append(s)
+        entries.extend(messages_to_entries(plain))
+        return entries[:8], None, None
+    if isinstance(data, list):
+        return messages_to_entries([str(x) for x in data])[:8], None, None
+    if isinstance(data, dict):
+        if "enabled" in data:
+            enabled = bool(data.get("enabled"))
+        if "durationSec" in data:
+            duration = int(data.get("durationSec"))
+        entries = []
+        for item in data.get("entries", []) or []:
+            if isinstance(item, dict):
+                e = normalize_schedule_entry(item.get("time"), item.get("text") or item.get("message"))
+                if e:
+                    entries.append(e)
+        if not entries and data.get("messages"):
+            entries = messages_to_entries([str(x) for x in data.get("messages", [])])
+        return entries[:8], enabled, duration
+    raise SystemExit(f"invalid timetable file: {path}")
+
+
+def write_timed_text_resource(rid, title, enabled, duration, entries):
     ensure_data_dirs()
     path = data_path("timed_text", f"{rid}.json")
     doc = {
         "id": rid,
         "title": title,
         "enabled": bool(enabled),
-        "intervalMin": int(interval),
         "durationSec": int(duration),
-        "messages": list(messages),
+        "entries": [{"time": e["time"], "text": e["text"]} for e in entries[:8]],
     }
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, ensure_ascii=False, indent=2)
@@ -601,27 +702,21 @@ def cmd_resource(args):
             return
         if kind == "timed_text":
             enabled = bool(args.enable)
-            interval = args.interval
             duration = args.duration_sec
-            messages = list(args.message or [])
+            entries = [parse_entry_arg(x) for x in (args.entry or [])]
             if args.file:
-                with open(args.file, "r", encoding="utf-8") as f:
-                    raw = f.read()
-                try:
-                    data = json.loads(raw)
-                except json.JSONDecodeError:
-                    messages = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-                else:
-                    if isinstance(data, list):
-                        messages = [str(x) for x in data]
-                    elif isinstance(data, dict):
-                        enabled = bool(data.get("enabled", enabled))
-                        interval = int(data.get("intervalMin", interval))
-                        duration = int(data.get("durationSec", duration))
-                        messages = [str(x) for x in data.get("messages", messages)]
-            if not messages:
-                raise SystemExit("resource new timed_text needs --message TEXT or --file")
-            path = write_timed_text_resource(rid, title, enabled, interval, duration, messages[:8])
+                f_entries, f_enabled, f_duration = load_schedule_file(args.file)
+                if f_entries:
+                    entries = f_entries
+                if f_enabled is not None:
+                    enabled = f_enabled
+                if f_duration is not None:
+                    duration = f_duration
+            if not entries and args.message:
+                entries = messages_to_entries(args.message)
+            if not entries:
+                raise SystemExit("resource new timed_text needs --entry HH:MM=TEXT, --message TEXT or --file")
+            path = write_timed_text_resource(rid, title, enabled, duration, entries[:8])
             print(f"created timed_text/{rid} -> {os.path.relpath(path, ROOT)}")
             print("run 'resource sync' / upload via the web page, or build.ps1 to flash the littlefs image")
             return
@@ -704,32 +799,40 @@ def cmd_timed(args):
     act = args.action
     if act == "get":
         j = http_json(args.host, "/api/timed-text")
-        print(f"enabled: {j.get('enabled')}  intervalMin: {j.get('intervalMin')}  "
-              f"durationSec: {j.get('durationSec')}  active: {j.get('active')}")
-        for i, m in enumerate(j.get("messages", []), 1):
-            print(f"{i:2d}. {m}")
+        print(f"enabled: {j.get('enabled')}  durationSec: {j.get('durationSec')}  "
+              f"active: {j.get('active')}")
+        for i, e in enumerate(j.get("entries", []), 1):
+            print(f"{i:2d}. {e.get('time', '--:--')}  {e.get('text', '')}")
     elif act == "show":
         http_json(args.host, "/api/timed-text", "POST", {"action": "show"})
-        print("shown next message")
+        print("shown next reminder")
     elif act == "set":
         body = {}
+        entries = None
+        if args.entry:
+            entries = [parse_entry_arg(x) for x in args.entry]
         if args.file:
-            with open(args.file, "r", encoding="utf-8") as f:
-                body["messages"] = [ln.strip() for ln in f if ln.strip()]
-        if args.message:
-            body["messages"] = args.message
+            f_entries, f_enabled, f_duration = load_schedule_file(args.file)
+            if f_entries:
+                entries = f_entries
+            if f_enabled is not None and not args.enable and not args.disable:
+                body["enabled"] = f_enabled
+            if f_duration is not None and args.duration is None:
+                body["durationSec"] = f_duration
+        if entries is None and args.message:
+            entries = messages_to_entries(args.message)
+        if entries is not None:
+            body["entries"] = entries[:8]
         if args.enable:
             body["enabled"] = True
         if args.disable:
             body["enabled"] = False
-        if args.interval is not None:
-            body["intervalMin"] = args.interval
         if args.duration is not None:
             body["durationSec"] = args.duration
         if not body:
             raise SystemExit("timed-text set: nothing to change")
         http_json(args.host, "/api/timed-text", "POST", body)
-        print("saved timed-text config")
+        print("saved timed-text schedule")
     else:
         raise SystemExit("usage: timed-text get|show|set ...")
 
@@ -789,13 +892,15 @@ def build_parser():
     sp.add_argument("--play", action="store_true", help="start playback after upload")
     sp.set_defaults(func=cmd_text)
 
-    sp = sub.add_parser("timed-text", help="timed text messages: get/show/set")
+    sp = sub.add_parser("timed-text", help="daily timed text reminders: get/show/set")
     sp.add_argument("action", choices=["get", "show", "set"])
-    sp.add_argument("--file", help="text file, one message per line")
-    sp.add_argument("--message", action="append", help="message text (repeatable)")
+    sp.add_argument("--file", help="schedule JSON or text lines 'HH:MM message' / plain messages")
+    sp.add_argument("--entry", action="append",
+                    help="schedule entry TIME=文字, e.g. --entry '08:00=记得喝水' (repeatable, max 8)")
+    sp.add_argument("--message", action="append",
+                    help="legacy: plain message (mapped to default daily times)")
     sp.add_argument("--enable", action="store_true")
     sp.add_argument("--disable", action="store_true")
-    sp.add_argument("--interval", type=int, help="minutes between messages")
     sp.add_argument("--duration", type=int, help="seconds on screen")
     sp.set_defaults(func=cmd_timed)
 
@@ -873,8 +978,12 @@ def build_parser():
     rp.add_argument("--input-dir", help="sequence resource: folder of images")
     rp.add_argument("--extra", action="append", default=[],
                     help="extra flags forwarded to img2standee (repeatable, quote as one arg)")
-    rp.add_argument("--message", action="append", help="timed-text resource: message (repeatable)")
-    rp.add_argument("--interval", type=int, default=10, help="timed-text interval minutes")
+    rp.add_argument("--message", action="append",
+                    help="timed-text resource: legacy plain message (mapped to default times)")
+    rp.add_argument("--entry", action="append",
+                    help="timed-text resource: TIME=文字 schedule entry (repeatable, max 8)")
+    rp.add_argument("--interval", type=int, default=None,
+                    help="deprecated hint (ignored: schedules use --entry)")
     rp.add_argument("--duration-sec", dest="duration_sec", type=int, default=8,
                     help="timed-text display seconds")
     rp.add_argument("--enable", action="store_true")

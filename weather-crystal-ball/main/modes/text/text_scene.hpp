@@ -30,10 +30,6 @@ class TextScene {
   int currentLine() const { return idx_; }
   int lineCount() const { return script_.count; }
 
-  // One-line banner overlay (used by the timed-text feature over the globe).
-  static void drawBanner(shapoco::gfx2d::Graphics2D &g, int y, int rows, int width,
-                         const char *text, float elapsed, float duration);
-
  private:
   void prepareLine(int i);
 

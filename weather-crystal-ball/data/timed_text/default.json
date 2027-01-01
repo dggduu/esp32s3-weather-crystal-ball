@@ -2,11 +2,19 @@
   "id": "default",
   "title": "Default Timed Text",
   "enabled": false,
-  "intervalMin": 10,
   "durationSec": 8,
-  "messages": [
-    "记得喝水",
-    "窗外下雪了",
-    "今天也要开心"
+  "entries": [
+    {
+      "time": "08:00",
+      "text": "记得喝水"
+    },
+    {
+      "time": "12:00",
+      "text": "窗外下雪了"
+    },
+    {
+      "time": "21:00",
+      "text": "今天也要开心"
+    }
   ]
 }

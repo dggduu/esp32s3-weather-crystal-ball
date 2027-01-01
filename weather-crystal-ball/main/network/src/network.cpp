@@ -42,7 +42,6 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "web.hpp"
-#include "weather_openmeteo.hpp"
 #include "weather_service.hpp"
 
 #include "features.hpp"
@@ -61,7 +60,6 @@ constexpr const char *kApIp = "192.168.7.1";
 constexpr uint32_t kApIpHost = 0xC0A80701u;
 // SoftAP subnet 192.168.7.0/24 (host byte order, masked).
 constexpr uint32_t kApSubnetHost = 0xC0A80700u;
-constexpr const char *kWeatherProvider = "open-meteo";
 constexpr uint32_t kWeatherPeriodS = 300;
 constexpr uint32_t kNetTaskStack = 20480;
 constexpr uint32_t kDnsTaskStack = 2560;  // captive DNS: lwIP socket only, no flash
@@ -855,9 +853,9 @@ int refreshAllWeather(int &total) {
   NetIoLock ioLock;
   NetBusyGuard busy;
   total = 0;
-  const weather::Provider *provider = weather::findProvider(kWeatherProvider);
+  const weather::Provider *provider = weather::activeProvider();
   if (!provider) {
-    ESP_LOGW(TAG, "no weather provider '%s' registered", kWeatherProvider);
+    ESP_LOGW(TAG, "no weather provider registered");
     return 0;
   }
   city::Snapshot snap;
@@ -1743,7 +1741,7 @@ Status status() {
   return out;
 }
 
-const char *weatherProviderName() { return kWeatherProvider; }
+const char *weatherProviderName() { return weather::activeProviderName(); }
 bool provisioned() { return snapshotState().s.stationMode; }
 bool connected() { return snapshotState().s.connected; }
 bool timeSynced() { return snapshotState().s.timeSynced; }

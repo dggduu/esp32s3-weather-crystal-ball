@@ -35,6 +35,16 @@ body{margin:0;background:var(--fill);color:var(--t1);font-family:"Helvetica Neue
 .toast.ok{background:#f0f9eb;border:1px solid #e1f3d8;color:#529b2e}
 .toast.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
 .toast.info{background:var(--pl);border:1px solid #d9ecff;color:#337ecc}
+@media (max-width:640px){
+  .wrap{padding:12px 10px 28px}
+  .head{padding:12px 14px}
+  .body{padding:12px 14px 14px}
+  .line-top{flex-wrap:wrap}
+  .line-top .idx{min-width:0}
+  .grow{flex:1 1 180px;min-width:0}
+  .grid{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+  .row .muted{flex-basis:100%}
+}
 </style>
 </head>
 <body>

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>雪景球 · 控制台</title>
 <style>
 :root{--el-color-primary:#409eff;--el-color-primary-light:#ecf5ff;--el-color-success:#67c23a;--el-color-warning:#e6a23c;--el-color-danger:#f56c6c;--el-text-primary:#303133;--el-text-regular:#606266;--el-text-secondary:#909399;--el-border:#dcdfe6;--el-border-light:#ebeef5;--el-fill:#f5f7fa;--el-bg:#ffffff;}
@@ -27,6 +27,18 @@ body{margin:0;background:var(--el-fill);color:var(--el-text-primary);font-family
 iframe{flex:1;border:0;width:100%;height:100%;background:var(--el-fill)}
 .empty{padding:40px;text-align:center;color:var(--el-text-secondary)}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+@supports (height:100dvh){html,body{height:100dvh}}
+@media (max-width:640px){
+  .top{padding:8px 10px;gap:6px 8px}
+  .brand{font-size:15px}
+  .status{gap:4px}
+  .status .badge{font-size:11px;padding:2px 7px;max-width:44vw;overflow:hidden;text-overflow:ellipsis}
+  .status .btn{height:26px;padding:0 8px}
+  .tabs{order:3;flex:0 0 100%;width:100%;min-width:0;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;height:30px;padding:0 12px;font-size:12px}
+  iframe{width:100%}
+}
 </style>
 </head>
 <body>

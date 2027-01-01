@@ -18,18 +18,33 @@ body{margin:0;background:var(--fill);color:var(--t1);font-family:"Helvetica Neue
 .btn:hover{color:var(--p);border-color:#c6e2ff;background:var(--pl)}
 .btn.primary{background:var(--p);border-color:var(--p);color:#fff}
 .btn.danger{color:var(--danger);border-color:#fbc4c4;background:#fef0f0}
-.input,textarea{width:100%;padding:7px 9px;border:1px solid var(--bd);border-radius:4px;font-size:13px;color:var(--t1);background:#fff;outline:none;font-family:inherit}
-.input:focus,textarea:focus{border-color:var(--p)}
-textarea{min-height:150px;resize:vertical;line-height:1.6}
+.btn.small{height:28px;padding:0 9px;font-size:12px}
+.input{width:100%;height:32px;padding:0 8px;border:1px solid var(--bd);border-radius:4px;font-size:13px;color:var(--t1);background:#fff;outline:none;font-family:inherit}
+.input:focus{border-color:var(--p)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
 .field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--t3)}
 .switch{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t1);cursor:pointer}
 .switch input{width:18px;height:18px}
 .muted{color:var(--t3);font-size:12px}
+.entries{display:flex;flex-direction:column;gap:8px;margin:6px 0 12px}
+.entry{display:flex;gap:8px;align-items:center}
+.entry .time{width:118px;flex:0 0 118px}
+.entry .grow{flex:1;min-width:0}
+.empty{padding:14px;text-align:center;color:var(--t3);border:1px dashed var(--bd);border-radius:4px;font-size:13px}
 .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:40;padding:9px 16px;border-radius:4px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.12);display:none;max-width:90vw}
 .toast.show{display:block}
 .toast.ok{background:#f0f9eb;border:1px solid #e1f3d8;color:#529b2e}
 .toast.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
+@media (max-width:640px){
+  .wrap{padding:12px 10px 28px}
+  .head{padding:12px 14px}
+  .body{padding:12px 14px 14px}
+  .grid{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+  .row .muted{flex-basis:100%}
+  .entry{flex-wrap:wrap}
+  .entry .time{flex:1 1 110px;width:auto}
+  .entry .grow{flex:1 1 180px}
+}
 </style>
 </head>
 <body>
@@ -41,18 +56,20 @@ textarea{min-height:150px;resize:vertical;line-height:1.6}
     </div>
     <div class="body">
       <div class="grid">
-        <label class="switch"><input id="enabled" type="checkbox"> 启用定时显示</label>
-        <label class="field">间隔（分钟）<input id="intervalMin" class="input" type="number" min="1" max="1440" value="10"></label>
+        <label class="switch"><input id="enabled" type="checkbox"> 启用定时提醒</label>
         <label class="field">每条显示时长（秒）<input id="durationSec" class="input" type="number" min="1" max="120" value="8"></label>
       </div>
-      <div class="field" style="margin-bottom:10px">
-        <span>文字列表（每行一条，最多 8 条，按顺序循环显示）</span>
-        <textarea id="messages" placeholder="例如：&#10;记得喝水&#10;今天也要开心&#10;窗外下雪了"></textarea>
+      <div class="field">
+        <span>提醒时间点（最多 8 条，每天到点提醒一次，不循环播放）</span>
+        <div class="entries" id="entries"></div>
+      </div>
+      <div class="row" style="margin-bottom:12px">
+        <button id="addBtn" class="btn" type="button">+ 添加时间点</button>
       </div>
       <div class="row">
         <button id="saveBtn" class="btn primary" type="button">保存</button>
         <button id="showBtn" class="btn" type="button">立即显示下一条</button>
-        <span class="muted">保存到设备 NVS；开启后在主场景底部定时显示一行横幅。</span>
+        <span class="muted">按设备本地时间触发（需网络校时）；到设定时间在主场景底部显示一行横幅，保存到设备 NVS。</span>
       </div>
     </div>
   </div>
@@ -60,27 +77,58 @@ textarea{min-height:150px;resize:vertical;line-height:1.6}
 <div id="toast" class="toast"></div>
 <script>
 const $=id=>document.getElementById(id); let timer=0;
+let entries=[];
+const MAX_ENTRIES=8;
 function toast(t,type){const e=$('toast');e.className='toast show '+(type||'info');e.textContent=t;clearTimeout(timer);timer=setTimeout(()=>e.className='toast',2400);}
 async function api(path,opts){const r=await fetch(path,Object.assign({cache:'no-store'},opts||{}));const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderEntries(){
+  const box=$('entries'); box.innerHTML='';
+  if(!entries.length){
+    const d=document.createElement('div'); d.className='empty'; d.textContent='还没有时间点，点击下方“添加时间点”'; box.appendChild(d);
+    return;
+  }
+  entries.forEach((e,i)=>{
+    const row=document.createElement('div'); row.className='entry';
+    row.innerHTML='<input class="input time" type="time" data-k="time" value="'+esc(e.time||'08:00')+'">'+
+      '<input class="input grow" data-k="text" maxlength="90" placeholder="提醒内容" value="'+esc(e.text||'')+'">'+
+      '<button class="btn small danger" type="button" data-act="del">删除</button>';
+    box.appendChild(row);
+    row.querySelectorAll('[data-k]').forEach(el=>{
+      el.oninput=()=>{ entries[i][el.dataset.k]=el.value; };
+    });
+    row.querySelector('[data-act="del"]').onclick=()=>{ entries.splice(i,1); renderEntries(); };
+  });
+}
 async function load(){
   try{
     const j=await api('/api/timed-text');
-    $('enabled').checked=!!j.enabled; $('intervalMin').value=j.intervalMin; $('durationSec').value=j.durationSec;
-    $('messages').value=(j.messages||[]).join('\n');
+    $('enabled').checked=!!j.enabled;
+    $('durationSec').value=j.durationSec||8;
+    entries=(j.entries||[]).map(e=>({time:e.time||'08:00',text:e.text||''}));
+    renderEntries();
     $('active').textContent = j.active ? ('正在显示：'+j.activeText) : '';
   }catch(e){ toast('读取失败：'+e.message,'err'); }
 }
+async function refreshActive(){
+  try{ const j=await api('/api/timed-text'); $('active').textContent = j.active ? ('正在显示：'+j.activeText) : ''; }catch(e){}
+}
+$('addBtn').onclick=()=>{
+  if(entries.length>=MAX_ENTRIES){ toast('最多添加 '+MAX_ENTRIES+' 个时间点','info'); return; }
+  entries.push({time:'08:00',text:''}); renderEntries();
+};
 $('saveBtn').onclick=async()=>{
-  const msgs=$('messages').value.split('\n').map(s=>s.trim()).filter(s=>s.length>0).slice(0,8);
+  const clean=entries.map(e=>({time:(e.time||'').trim(),text:(e.text||'').trim()}))
+                    .filter(e=>/^\d{1,2}:\d{2}$/.test(e.time)&&e.text).slice(0,MAX_ENTRIES);
   try{
     await api('/api/timed-text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      enabled:$('enabled').checked, intervalMin:parseInt($('intervalMin').value||'10',10), durationSec:parseInt($('durationSec').value||'8',10), messages:msgs
+      enabled:$('enabled').checked, durationSec:parseInt($('durationSec').value||'8',10), entries:clean
     })});
     toast('已保存','ok'); load();
   }catch(e){ toast('保存失败：'+e.message,'err'); }
 };
-$('showBtn').onclick=async()=>{ try{ await api('/api/timed-text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'show'})}); toast('已触发显示','ok'); setTimeout(load,500); }catch(e){ toast(e.message,'err'); } };
-setInterval(load,3000);
+$('showBtn').onclick=async()=>{ try{ await api('/api/timed-text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'show'})}); toast('已触发显示','ok'); setTimeout(refreshActive,500); }catch(e){ toast(e.message,'err'); } };
+setInterval(refreshActive,3000);
 load();
 </script>
 </body>

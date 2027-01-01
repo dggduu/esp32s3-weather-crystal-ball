@@ -33,11 +33,12 @@ menu "SnowGlobe Application"
             main/models/model_<id>/ is compiled into the firmware. Switch it
             here (or with tools/snowglobe_cli.py config set model <id>) and
             rebuild to change the display mode; the dog mode also compiles its
-            exclusive web page and emotion bubble. The compiled model still
-            needs its littlefs manifest /model/<id>.json (data/model/<id>.json
-            in the littlefs image) to be selectable at runtime; manifests for
-            models that are not compiled in are ignored, and if the compiled
-            model's manifest is missing, boot falls back to the compiled model.
+            exclusive mode folder main/modes/dog/ (web page, API and emotion
+            bubble). Only the selected model's littlefs manifest
+            /model/<id>.json (data/model/<id>.json) is bound into the littlefs
+            image; manifests for models that are not compiled in are never
+            packed, and if the compiled model's manifest is missing, boot
+            falls back to the compiled model.
 
         config SNOWGLOBE_MODEL_HOUSE
             bool "Snowy cottage (house)"
@@ -85,8 +86,37 @@ menu "SnowGlobe Application"
                     mode is unavailable in this mode.
         endchoice
 
+        choice SNOWGLOBE_WEATHER_PROVIDER
+            prompt "Weather provider compiled into the firmware"
+            depends on SNOWGLOBE_FEATURE_WEATHER
+            default SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO
+            help
+                Only the selected weather provider implementation under
+                main/weathers/<name>/ is compiled into the firmware. This
+                choice is only visible while the Weather feature is enabled
+                (Snow-only and Disabled builds have no provider). To add a
+                source, create main/weathers/<name>/ exporting a
+                weather::ProviderDescriptor, add a config entry to this
+                choice, add a conditional block in main/CMakeLists.txt, and
+                register the descriptor in main/shapogfx_main.cpp.
+
+            config SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO
+                bool "Open-Meteo (HTTPS forecast + city geocoding)"
+        endchoice
+
+        config SNOWGLOBE_FEATURE_TEXT
+            bool "Text overlay mode (floating text script, web page)"
+            default y
+            help
+                Compile the text overlay mode from main/modes/text/: its 2D
+                scene and store, the "文字浮层" web page and API routes, and
+                its default littlefs resource data/text/default.json. When
+                disabled the mode is neither compiled into the firmware nor
+                bound into the littlefs image.
+
         config SNOWGLOBE_TEXT_CLICK_PLAY
             bool "Single click starts the text overlay (HUD hidden)"
+            depends on SNOWGLOBE_FEATURE_TEXT
             default y
             help
                 When enabled, a short TouchKey press while the HUD is hidden
@@ -123,7 +153,19 @@ menu "SnowGlobe Application"
                 over the scene. Messages, the interval (minutes) and the
                 display duration (seconds) are stored in NVS and edited from
                 the web portal "定时文字" module or the Python CLI
-                (tools/snowglobe_cli.py timed-text ...).
+                (tools/snowglobe_cli.py timed-text ...). The mode lives in
+                main/modes/timed_text/ (sources, web page and API); when
+                disabled it is not compiled and data/timed_text/ is not bound
+                into the littlefs image.
+
+        config SNOWGLOBE_FEATURE_FILES
+            bool "Model & file manager web page (littlefs upload/delete)"
+            default y
+            help
+                Compile the "模型与文件" web portal module from
+                main/modes/files/: model/resource selection and littlefs file
+                management (/api/files*, /api/resources*). When disabled the
+                page and routes are not compiled into the firmware.
 
 
         config SNOWGLOBE_FEATURE_TIME

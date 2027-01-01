@@ -13,7 +13,6 @@
 #include "json_lite.hpp"
 #include "network.hpp"
 #include "sdkconfig.h"
-#include "weather_openmeteo.hpp"
 #include "weather_service.hpp"
 #include "web.hpp"
 
@@ -90,10 +89,15 @@ esp_err_t handleCities(httpd_req_t *req) {
 bool resolveCityLocation(const char *query, char *nameOut, size_t nameCap,
                          float &latitude, float &longitude, char *err,
                          size_t errSize) {
+  const weather::Provider *provider = weather::activeProvider();
+  if (!provider) {
+    if (err && errSize) std::snprintf(err, errSize, "未注册天气来源");
+    return false;
+  }
   net::IoLock ioLock;
   net::BusyGuard busy;
-  weather_openmeteo::GeoResult geo;
-  if (!weather_openmeteo::geocode(query, geo, err, errSize)) return false;
+  weather::GeoResult geo;
+  if (!provider->geocode(query, geo, err, errSize)) return false;
   if (geo.name[0] && std::strlen(geo.name) < nameCap) {
     std::snprintf(nameOut, nameCap, "%s", geo.name);
   } else {
@@ -133,11 +137,16 @@ bool urlDecodeParam(const char *in, char *out, size_t cap) {
   return o > 0;
 }
 
-int searchCityCandidates(const char *q, weather_openmeteo::GeoResult *out,
-                         int maxOut, char *err, size_t errSize) {
+int searchCityCandidates(const char *q, weather::GeoResult *out, int maxOut,
+                         char *err, size_t errSize) {
+  const weather::Provider *provider = weather::activeProvider();
+  if (!provider) {
+    if (err && errSize) std::snprintf(err, errSize, "未注册天气来源");
+    return -1;
+  }
   net::IoLock ioLock;
   net::BusyGuard busy;
-  return weather_openmeteo::searchCities(q, out, maxOut, err, errSize);
+  return provider->searchCities(q, out, maxOut, err, errSize);
 }
 
 esp_err_t handleCitySearch(httpd_req_t *req) {
@@ -152,7 +161,7 @@ esp_err_t handleCitySearch(httpd_req_t *req) {
       !urlDecodeParam(rawQ, q, sizeof(q))) {
     return web::sendErrorJson(req, HTTPD_400, "请输入要查询的城市名称");
   }
-  weather_openmeteo::GeoResult results[6];
+  weather::GeoResult results[6];
   char err[128] = {};
   const int n = searchCityCandidates(q, results, 6, err, sizeof(err));
   if (n < 0) {

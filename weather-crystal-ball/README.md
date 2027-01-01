@@ -261,6 +261,15 @@ IMU 在板上的安装方向属于板级配置，写在各自 `board_config.h` �
   `time dawn|day|dusk|night` 仍可手动切换。
 - 两个都关闭时：没有校时/天气网络请求，雪景球固定为默认天气 + 固定时间槽，HUD 只画
   电量（若单独开启 Time 则再画时钟），不显示城市名、城市指示点或天气行（HUD 仍可开关）。
+- `CONFIG_SNOWGLOBE_WEATHER_PROVIDER`（choice，`depends on SNOWGLOBE_FEATURE_WEATHER`）：
+  选择编译进固件的天气来源实现（当前默认 `SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO`）。
+  **只有在 Weather 模式下才会在 menuconfig 中显示并参与编译**；Snow-only / Disabled
+  时该 choice 隐藏且不会编译任何 provider。多个来源分别放在 `main/weathers/<name>/`，
+  各自导出 `weather::ProviderDescriptor`；新增来源时在 `main/Kconfig.projbuild` 的
+  `choice SNOWGLOBE_WEATHER_PROVIDER` 增加选项、在 `main/CMakeLists.txt` 的 weather 模式
+  条件块中按 Kconfig 只编译选中的 `weathers/<name>/`，并在 `main/shapogfx_main.cpp`
+  里用相同 Kconfig 宏条件注册其 descriptor。CLI 可用
+  `python tools/snowglobe_cli.py config set weather-provider openmeteo` 切换。
 - 测试模式（`CONFIG_SNOWGLOBE_TEST_MODE=y`）要求天气与时间功能都开启（见上）；
   关闭任一功能时测试模式自动隐藏并强制关闭。
 - 修改后执行 `idf.py menuconfig` 保存（或 `idf.py reconfigure`）再
@@ -270,11 +279,16 @@ IMU 在板上的安装方向属于板级配置，写在各自 `board_config.h` �
 
 - `main/weather/`：
   - `weather.hpp`：`app::Sky`、`app::Weather`、`WeatherFx` 映射（原 `main/app` 移入）；
-  - `weather_service.hpp`：`weather::Provider` 接口、`ProviderDescriptor` 注册表
-    （与 IMU/模型一致的“接口 + 注册”模式）、`weather::Report` 和线程安全缓存。
-- `main/weathers/openmeteo/`：Open-Meteo HTTPS 后端实现，
-  `weather_openmeteo::descriptor()` 在 `app_main` 中调用
-  `weather::registerProvider(...)` 注册。请求：
+  - `weather_service.hpp`：`weather::Provider` 接口（`fetch` 及可选的 `searchCities`/
+    `geocode` 城市解析接口）、`GeoResult`、`ProviderDescriptor` 注册表
+    （与 IMU/模型一致的“接口 + 注册”模式）、`weather::Report` 和线程安全缓存；
+    `weather::activeProvider()/activeProviderName()` 返回当前编译注册的 Kconfig 选中来源。
+- `main/weathers/<provider>/`：具体天气来源实现，Kconfig `choice SNOWGLOBE_WEATHER_PROVIDER`
+  只编译选中的目录。当前实现 `main/weathers/openmeteo/`：Open-Meteo HTTPS 后端，
+  `weather_openmeteo::descriptor()` 仅在
+  `CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO` 时由 `app_main` 注册为唯一 provider
+  （网络任务和天气页都通过 `weather::activeProvider()` 使用它，不直接依赖具体来源）。
+  请求：
   `https://api.open-meteo.com/v1/forecast`，参数含 `current`（温度/湿度/天气码/风速/
   风向）、`hourly`（温度/天气码）、`daily`（日出/日落）、`wind_speed_unit=ms`、
   `timezone=auto`。返回的 WMO 天气码映射为 `Sky`，逐时取当前小时起 4 条。
@@ -284,13 +298,17 @@ IMU 在板上的安装方向属于板级配置，写在各自 `board_config.h` �
   由 lwIP 解析 DNS、自动带 SNI 并跟随重定向；不再维护固定证书链文件。先请求 HTTPS，
   失败时再降级为 `http://` URL 重试。
 - 城市解析：管理页添加/编辑城市时点击 **查询候选**（回车亦可），请求
-  `GET /api/cities/search?q=<城市名>`；固件调用 `weather_openmeteo::searchCities()`
-  查询 `language=zh&count=10`，并在输入无 `市/省/县/区/州` 后缀时额外合并查询
+  `GET /api/cities/search?q=<城市名>`；天气页通过当前 provider 的
+  `Provider::searchCities()` 查询（Open-Meteo 实现调用
+  `weather_openmeteo::searchCities()`，参数 `language=zh&count=10`），并在输入无
+  `市/省/县/区/州` 后缀时额外合并查询
   `<输入>市` 的候选（解决湖南长沙在 GeoNames 中文名为 `长沙市`、直接搜 `长沙`
   只返回同名镇的问题），按行政区级别与人口排序并去重，最多返回 6 个候选。
   弹窗列出每个候选的名称、省份标签与经纬度，**用户点击某一项后**，浏览器携带
   该候选的 `{name, lat, lon}` 直接调用 `POST /api/cities`（或 `cities/update`）
   保存坐标（不再二次查询）。保留“自动匹配保存”按钮走原 `{name}` 匹配流程。
+  provider 不实现 `geocode` 时默认返回“当前天气来源不支持城市搜索”；天气页顶部
+  标题/表头/页脚中的来源名称来自 `/api/status` 的 `weatherProvider`。
 - 缓存键为城市 ID；HUD 的城市列表来自 `main/city_store`（NVS 持久化，
   默认 北京/上海/成都/哈尔滨，最多 8 个，v1 英文默认名自动迁移），预报与当前
   天气由 `weather::cache` 驱动。`main/app/sarasa_gb.hpp` 为 Sarasa-Bold.ttc
@@ -468,14 +486,21 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
 - `main/boards/snowglobe_prod_board/` — **量产板**（默认，板名 `snowglobe_prod_board`）：`SnowglobeProdBoard : public board::Board`（帧循环、条带绘制、`board_screen.c`/`board_config.h`/`panel_out` 屏幕输出、TouchKey 采集），挂载 `imu_lsm6ds3trc/` 驱动；`snowglobeProdBoardDescriptor()` 在 `app_main` 注册
 - `main/boards/snowglobe_board/` — 旧开发板（最小 ESP32-S3 开发板 + 模块，板名 `snowglobe_board`）：`SnowglobeBoard : public board::Board`，挂载 `imu_mpu6050/` 驱动；`snowglobeBoardDescriptor()` 注册，Kconfig `Target board` 选择编译哪块板（`main/CMakeLists.txt` 只编译选中板子的目录）
 - `main/network/` — AP/STA 配网、mDNS、captive DNS、SNTP、天气刷新任务（HTTP 服务在 `main/web/`）
-- `main/web/` — 网页核心 `web.cpp/hpp`（HTTP 服务 + 模块注册表 + 壳页面 `station_shell.html`）与功能模块：
-  `web_weather.cpp`（城市天气）、`web_text.cpp`（文字显示脚本）、`web_timed_text.cpp`（定时文字）、
-  `web_dog.cpp`（狗狗模式动作，`mode="dog"`，仅选中 dog 模型时编译）、`web_files.cpp`（模型与 littlefs 文件管理）；各模块自带页面
-  `weather.html`/`text.html`/`timed_text.html`/`dog.html`/`files.html`
+- `main/web/` — 网页核心 `web.cpp/hpp`（HTTP 服务 + 模块注册表）与通用页面 `station_shell.html`、`provision.html`（配网页）
+- `main/modes/<mode>/` — 各模式独立目录，自带源码、Web 模块 `web.cpp` 和页面 `<mode>.html`；只有 Kconfig 选中该模式时才编译、嵌入页面并把对应 littlefs 资源打进镜像：
+  - `main/modes/snowglobe/` — 雪景球核心模式：`snowglobe.*`（3D 场景）、`hud.*`、`particles.*`、`seasons.*`（始终编译）
+  - `main/modes/weather/` — 天气模式：`web.cpp`（城市天气 API，`CONFIG_SNOWGLOBE_FEATURE_WEATHER` 且非仅下雪时编译）、`weather.html`
+  - `main/modes/text/` — 文字浮层模式：`text_scene.*`、`text_store.*`、`text_types.hpp`、`klingon_font.hpp`（转换后的 Klingon 架空字体点阵，用于 RuneDecode 替换动画；原始 TTF 不在仓库中，声明见 `THIRD_PARTY_NOTICES.md`）、`web.cpp`、`text.html`；`CONFIG_SNOWGLOBE_FEATURE_TEXT` 选中时才编译并绑定 `data/text/`
+  - `main/modes/timed_text/` — 定时文字模式：`timed_text.*`（含自身横幅绘制，不依赖 text 模式）、`web.cpp`、`timed_text.html`；`CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT` 选中时才编译并绑定 `data/timed_text/`
+  - `main/modes/dog/` — 狗狗模式（`CONFIG_SNOWGLOBE_MODEL_DOG` 选中时编译）：`dog_bubble.*`、`web.cpp`（`mode="dog"`）、`dog.html`
+  - `main/modes/files/` — 模型与文件管理：`web.cpp`、`files.html`；`CONFIG_SNOWGLOBE_FEATURE_FILES` 选中时才编译
+- `main/shapogfx_main.cpp` — `app_main`（NVS、城市存储、天气 provider 注册、按 Kconfig 条件注册 Web 模式模块、网络启动）
+- `main/Kconfig.projbuild` — 编译进固件的模型选择、功能开关（天气/仅下雪/时间/文字/定时文字/文件管理/单击文字）、背光/待机、测试模式
 - `main/storage/` — LittleFS 存储层（挂载 `/littlefs`、路径校验、读写/删除/重命名/目录列表、
   `config/selection.conf` 资源选择持久化、存储用量）
 - `main/weather/` — 标准天气接口/映射/Provider 注册表与缓存（`weather.hpp`、`weather_service.hpp`）
-- `main/weathers/openmeteo/` — Open-Meteo 天气实现（`s` 结尾目录放具体实现）
+- `main/weathers/<name>/` — 具体天气来源实现（与 `main/boards/*`、`main/models/*` 同样的“接口 + 实现”约定）；
+  Kconfig `choice SNOWGLOBE_WEATHER_PROVIDER` 只编译选中的目录，目前提供 `openmeteo/`（Open-Meteo HTTPS 实现）
 - `main/city_store/` — NVS 城市列表（CRUD/选中项）
 - `main/json_lite/` — 轻量 JSON 解析器
 - `main/imu/` — 通用 IMU 设备抽象（`ImuDevice`/`ImuDriver`/`DriverDescriptor`/`Sample`，与具体芯片解耦）与 Kconfig 安装方向映射
@@ -486,19 +511,15 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
 - `main/models/*` — 各具体模型实现（由 Kconfig 选择单个编译进固件；选中模型的可用性仍由
   littlefs `/model/<id>.json` 清单决定，standee 的图片资源来自 `/standee/*.sst`）
 - `main/app/` — 应用壳：`app.cpp/hpp`（场景合成与交互）、`orbit_camera.hpp`、配网白屏场景、字体（`sarasa_*`）、功能开关 `features.hpp`
-- `main/modes/snowglobe/` — 雪景球模式：`snowglobe.*`（3D 场景）、`hud.*`、`particles.*`、`seasons.*`
-- `main/modes/text/` — 文字浮层模式：`text_scene.*`、`text_store.*`、`text_types.hpp`、`klingon_font.hpp`（转换后的 Klingon 架空字体点阵，用于 RuneDecode 替换动画；原始 TTF 不在仓库中，声明见 `THIRD_PARTY_NOTICES.md`；脚本来自 littlefs 当前选中的 text 资源）
-- `main/modes/timed_text/` — 定时文字模式：`timed_text.*`（默认配置来自 littlefs 当前选中的 timed_text 资源）
-- `main/shapogfx_main.cpp` — `app_main`（NVS、城市存储、天气 provider 注册、Web 功能模块注册、网络启动）
-- `main/Kconfig.projbuild` — 编译进固件的模型选择、功能开关（天气/仅下雪/时间/定时文字/单击文字）、背光/待机、测试模式
 - `tools/` — `snowglobe_cli.py` 设备/构建配置 CLI、`img2standee*.py` 立牌资源生成、
   `make_dog_model.py` 狗狗 GLB 处理、`make_fonts.py` 字体生成、
   `standee_images/` 立牌原始图片（不入库）、`host_standee/` 立牌透视 host 验证工具
 - `docs/` — `index.html` 功能介绍展示页、`MODELS.md`（模型开发说明）、`SEASONS.md`（四季实现说明）
 - `ref/` — 参考资料：狗狗动画原始 GLB、立牌参考图 `ref*.png`、ShapoGFX 示例
 - `data/` — littlefs 镜像源目录（`model/*.json` 模型清单、`text/*.json`、`timed_text/*.json`、
-  `standee/*.sst`），构建时由 `littlefs_create_partition_image()` 打包成 `build/littlefs.bin`
-  并随 `flash` 一起烧写（原 `main/resources/` 编译期资源已移除）
+  `standee/*.sst`）；构建时 `main/CMakeLists.txt` 只把 Kconfig 选中模式的资源暂存到
+  `build/littlefs_data/`（仅选中模型的 `model/<id>.json`、启用 text/timed_text/standee 时的对应目录），
+  再交给 `littlefs_create_partition_image()` 打包成 `build/littlefs.bin` 并随 `flash` 一起烧写（原 `main/resources/` 编译期资源已移除）
 - `partitions.csv` — 4 MB factory app + 4032 KB littlefs 分区（NVS 0x9000/0x6000，8 MB Flash）
 
 ## Board 抽象与注册机制
@@ -521,20 +542,18 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
 只在当前模式匹配时列出该模块（返回 JSON 里带 `mode` 字段，壳页面定时刷新标签，
 模式切换后自动出现/隐藏并保留仍可用的当前页面）。
 `web::start()` 启动 HTTP 服务并注册核心路由（`/`、`/api/status`、`/api/modules`、`/m/*`）和所有已注册模块的路由。
-各显示模式/功能在 `app_main` 启动网络前各自注册（模式专属页面放在自己的 `web_<mode>.cpp` / `<mode>.html` 中）：
+各显示模式/功能在 `app_main` 启动网络前各自注册；每个模式的源码、Web 模块（`web.cpp`）和页面 HTML 都放在自己的 `main/modes/<mode>/` 目录中，并由 `main/CMakeLists.txt` 按 Kconfig 条件编译/嵌入页面：
 
-| 模块 id | 页面 | mode | API |
-|---------|------|------|-----|
-| `weather` | 城市天气（原 station.html） | 通用 | `/api/cities*`、`/api/weather`、`/api/refresh` |
-| `text` | 文字浮层（叠加在 3D 场景上的 2D 浮层） | 通用 | `GET/POST /api/text`、`POST /api/text/play`、`POST /api/text/stop` |
-| `timed-text` | 定时文字 | 通用 | `GET/POST /api/timed-text`（`{action:"show"}` 立即显示） |
-| `dog` | 狗狗互动（仅 dog 模型激活时显示） | `dog` | `GET/POST /api/dog` |
-| `files` | 模型与文件（模型切换、立牌/文字/定时文字资源选择、littlefs 文件管理） | 通用 | `/api/files*`、`/api/resources*` |
-| `provision`（网络内部） | 无页面 | 通用 | `/api/scan`、`/api/provision`、`/api/reprovision` |
+| 模式目录 | 模块 id | 页面 | mode | API | Kconfig 开关 |
+|---------|---------|------|-----|-----|--------------|
+| `modes/weather` | `weather` | 城市天气（原 station.html） | 通用 | `/api/cities*`、`/api/weather`、`/api/refresh` | `SNOWGLOBE_FEATURE_WEATHER`（且非 Snow-only） |
+| `modes/text` | `text` | 文字浮层（叠加在 3D 场景上的 2D 浮层） | 通用 | `GET/POST /api/text`、`POST /api/text/play`、`POST /api/text/stop` | `SNOWGLOBE_FEATURE_TEXT` |
+| `modes/timed_text` | `timed-text` | 定时文字 | 通用 | `GET/POST /api/timed-text`（`{action:"show"}` 立即显示） | `SNOWGLOBE_FEATURE_TIMED_TEXT` |
+| `modes/dog` | `dog` | 狗狗互动（仅 dog 模型激活时显示） | `dog` | `GET/POST /api/dog` | `SNOWGLOBE_MODEL_DOG` |
+| `modes/files` | `files` | 模型与文件（模型切换、立牌/文字/定时文字资源选择、littlefs 文件管理） | 通用 | `/api/files*`、`/api/resources*` | `SNOWGLOBE_FEATURE_FILES` |
+| （`network` 内部） | `provision` | 配网无页面（根页面 `web/provision.html`） | 通用 | `/api/scan`、`/api/provision`、`/api/reprovision` | `SNOWGLOBE_FEATURE_PROVISION` |
 
-新增一个模式专属页面：新建 `web_<mode>.cpp`（`m.mode = "<当前模型 id>"`）和对应 HTML，
-在 `main/CMakeLists.txt` 的 `SRCS`/`EMBED_TXTFILES` 中登记，并在 `app_main` 里调用其注册函数即可，
-无需改动壳页面或其它模块。
+新增一个模式：在 `main/modes/<mode>/` 下放置源码、`web.cpp`（`m.mode` 可为空或设为当前模型 id）和 `<mode>.html`，在 `main/Kconfig.projbuild` 增加开关，在 `main/CMakeLists.txt` 中按该开关条件登记 `SRCS`/`INCLUDE_DIRS`/`EMBED_TXTFILES` 并决定是否把 `data/<mode>/` 绑定进 littlefs 镜像，最后在 `main/shapogfx_main.cpp` 的 `app_main` 中用同一 Kconfig 宏条件调用注册函数；无需改动壳页面或其它模块。
 
 ## 新增功能
 
@@ -552,9 +571,10 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
 
 ### 定时文字（`CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT`，默认 y）
 
-- 网页“定时文字”或 CLI 配置：启用开关、间隔（分钟）、每条显示时长（秒）、最多 8 条文字；保存在 NVS `sgtimed`。
-- 主场景中按间隔循环在底部以半透明圆角横幅逐字显示一行，到时长后淡出；`timed show` / 网页“立即显示”可预览。
-- 串口：`timed [on|off|show]`。
+- 网页“定时文字”或 CLI 配置：启用开关、每条显示时长（秒）、最多 8 个每日时间点（`HH:MM` + 提醒文字）；保存在 NVS `sgtimed`。
+- 到设备本地时间（需网络校时）的设定时间点时，在主场景底部以半透明圆角横幅逐字显示对应文字，到时长后淡出；每条每天只触发一次，**不再按间隔循环播放**。同一分钟多条会排队依次显示；`timed show` / 网页“立即显示下一条”可手动预览。
+- 旧 NVS 的间隔/消息列表配置会自动迁移为默认时间点（08:00、12:00、18:00、20:00 等）；旧的 `messages` 格式 timed_text 资源 JSON 也可兼容读取。
+- 串口：`timed [on|off|show]`；CLI：`timed-text set --entry "08:00=记得喝水" --entry "21:00=准备睡觉"`。
 
 ### 仅下雪模式（`CONFIG_SNOWGLOBE_SNOW_ONLY`）
 
@@ -591,7 +611,7 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
 - 场景：狗窝作为 dog 模型的一部分渲染（齐平石基座、木屋身、深色门洞、双坡屋顶 + 冬季雪盖、
   门垫、门牌），占地区域加入避障；狗可走到门口钻入（被门框遮挡）、屋内隐藏、自动探头或
   走出；静止自动从趴下进入睡眠，睡醒后起身。
-- 情绪气泡：`main/modes/snowglobe/dog_bubble.*` 把狗头世界坐标投影到屏幕，绘制圆角气泡 +
+- 情绪气泡：`main/modes/dog/dog_bubble.*` 把狗头世界坐标投影到屏幕，绘制圆角气泡 +
   尾巴 + 像素图标（❤️/♪/!/?/Zzz/💧/✨/❄），带弹出回弹、悬浮与淡出；Kconfig
   `SNOWGLOBE_DOG_BUBBLE` 可关闭（`SNOWGLOBE_DOG_TOUCH` / `SNOWGLOBE_DOG_BUBBLE`
   仅在 Kconfig 选择 dog 模型时显示在 menuconfig 中）。串口 `dog mood` / `dog status`、
@@ -609,17 +629,19 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
   model/<id>.json           模型清单（house/dog/tree/standee），存在即启用该模型
   standee/<name>.sst        立牌模型资源（每张图一个 .sst，见 standee_format.hpp）
   text/<id>.json            文字浮层脚本（lines 数组）
-  timed_text/<id>.json      定时文字默认配置（enabled/intervalMin/durationSec/messages）
+  timed_text/<id>.json      定时文字默认配置（enabled/durationSec/entries[{time,text}]）
   config/selection.conf     当前选择：model / standee / text / timed_text
   ...                       网页文件管理上传的任意其他文件
 ```
 
-- **本地暂存目录 `data/`**：结构与 littlefs 一致。构建时 `main/CMakeLists.txt` 调用
-  joltwallet/littlefs 的 `littlefs_create_partition_image(littlefs ../data FLASH_IN_PROJECT)`
-  生成 `build/littlefs.bin`（分区 0x410000/0x3F0000）并加入 `flash_files`，`idf.py flash` /
-  `build.ps1 -Action flash` 会与 app、分区表一起烧写。修改 `data/` 后重新 build 即可打包；
+- **本地暂存目录 `data/`**：结构与 littlefs 一致。构建时 `main/CMakeLists.txt` 先按 Kconfig
+  选择把资源复制到 `build/littlefs_data/`（只复制选中模型的 `model/<id>.json`，以及启用了
+  text / timed_text / standee 模式时的对应目录），再调用 joltwallet/littlefs 的
+  `littlefs_create_partition_image(littlefs ... FLASH_IN_PROJECT)` 生成 `build/littlefs.bin`
+  （分区 0x410000/0x3F0000）并加入 `flash_files`，`idf.py flash` / `build.ps1 -Action flash`
+  会与 app、分区表一起烧写。修改 `data/` 或 Kconfig 后重新 build 即可重新暂存并打包；
   也可不重新烧写，直接在网页“模型与文件”上传到设备。
-- **网页“模型与文件”模块（`files.html`）**：
+- **网页“模型与文件”模块（`modes/files/files.html`）**：
   - 当前模型卡片（house 雪屋 / dog 小狗（若编译）/ tree 四季树 / standee 立牌），点击即切换
     并写入 `config/selection.conf`；
   - 立牌资源列表（上传 `.sst`、使用、删除）、文字脚本列表（上传 `.json`、使用、删除）、
@@ -631,8 +653,9 @@ AP 模式下未知路径 302 重定向到 `http://192.168.7.1/`（captive portal
   - `text/<id>.json`：`{"id":"...","title":"...","lines":[{"text":"...","durationMs":4000,
     "in":"typewriter|fade|rune|ripple","out":"...","pos":"top|upper|center|lower|bottom|custom",
     "x":180,"y":180,"font":0,"color":"#ffffff","shadow":true}, ...]}`（最多 16 行、每行 96 字节）
-  - `timed_text/<id>.json`：`{"id":"...","title":"...","enabled":false,"intervalMin":10,
-    "durationSec":8,"messages":["..."]}`（最多 8 条）
+  - `timed_text/<id>.json`：`{"id":"...","title":"...","enabled":false,"durationSec":8,
+    "entries":[{"time":"08:00","text":"记得喝水"},{"time":"21:00","text":"准备睡觉"}]}`
+    （最多 8 条，每天到 `time` 本地时间提醒一次；旧 `intervalMin`/`messages` 格式可兼容读取）
   - 旧 NVS 覆盖仍保留：网页“文字浮层/定时文字”保存的配置存 NVS；切换资源时清除覆盖并
     立即生效。若 littlefs 未挂载或没有对应文件，文字/定时文字回退到内置小段默认内容，
     立牌模型仅渲染底座/天空盒。
