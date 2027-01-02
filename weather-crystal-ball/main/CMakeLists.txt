@@ -1,107 +1,66 @@
-# Snowglobe application component.
+# Application component (main/): the top layer.
 #
-# Application-level modules (board, network/web portal, weather, city store,
-# models, IMU backend, text/timed-text features) live under main/; components/
-# only keeps reusable / third-party libraries (shapo-gfx, esp_lcd_st77916,
-# touchkey). The board layer absorbed the former bsp component.
+# Layering (bottom -> top):
+#   components/bsp/         BaseBoard API + concrete boards (IMU/key/display)
+#   components/drivers/     chip drivers implementing middleware base classes
+#   components/middleware/  portable interfaces + weather/city/json data models
+#   main/                   application layer (this component)
 #
-# Every display mode / feature mode is self-contained under main/modes/<mode>/
-# (sources, web module, HTML page and its littlefs resource data). A mode is
-# only compiled, its HTML embedded, and its resources bound into the littlefs
-# image when its Kconfig switch selects it.
+# Inside main/:
+#   main.cpp          thin entry -> boot::start()
+#   boot/             composition root: bind platform drivers, register board,
+#                     weather provider and compiled modes/features
+#   app/              app core, shared diorama scene (scene/), UI helpers (ui/)
+#   services/storage/ application-facing resource storage API
+#   features/         optional features (weather/files/text/timed_text) + registry
+#   modes/            display modes only: house / dog / tree / standee / earth
+#
+# Each feature/mode is compiled and packed into littlefs only when Kconfig
+# selects it. Their registration functions are listed in the CMake blocks
+# below and turned into generated .inc files for features/registry.cpp.
 
 set(MAIN_SRCS
-    "shapogfx_main.cpp"
+    "main.cpp"
+    "boot/boot.cpp"
+    "boot/platform.cpp"
+    "boot/app_bridge.cpp"
     "app/app.cpp"
-    "board/src/board.cpp"
-    "key/src/key.cpp"
-    "keys/touchkey/key_touchkey.cpp"
-    "network/src/network.cpp"
-    "web/web.cpp"
-    "storage/src/storage.cpp"
-    "city_store/src/city_store.cpp"
-    "weather/src/weather.cpp"
-    "weather/src/weather_service.cpp"
-    "model/src/model_registry.cpp"
-    "imu/src/imu_device.cpp"
+    "app/model/model_registry.cpp"
+    "app/scene/snowglobe.cpp"
+    "app/scene/hud.cpp"
+    "app/scene/particles.cpp"
+    "app/scene/seasons.cpp"
+    "services/storage/storage.cpp"
+    "features/registry.cpp"
 )
 
 set(MAIN_INCLUDES
     "."
     "app"
-    "board/include"
-    "key/include"
-    "keys/touchkey"
-    "network/include"
-    "web"
-    "city_store/include"
-    "storage/include"
-    "weather/include"
-    "model/include"
-    "json_lite/include"
-    "imu/include"
+    "app/model"
+    "app/scene"
+    "app/ui"
+    "boot"
+    "features"
+    "services/storage"
+    "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
-# Core web portal pages: the station shell is always embedded; the
-# provisioning page only with the provisioning feature.
-set(WEB_EMBED_FILES
-    "web/station_shell.html"
-)
+# registration functions of compiled units (see features/registry.cpp)
+set(WEB_MODULE_REGISTERS "")
+set(MODE_REGISTERS "")
+
+set(WEB_EMBED_FILES)
 if(CONFIG_SNOWGLOBE_FEATURE_PROVISION)
-    list(APPEND MAIN_SRCS "app/provision_scene.cpp")
-    list(APPEND WEB_EMBED_FILES "web/provision.html")
+    list(APPEND MAIN_SRCS "app/ui/provision_scene.cpp")
 endif()
 
-# Target board: only the Kconfig-selected board folder is compiled. The
-# production board is the default; the old minimal-dev-board setup stays
-# selectable via CONFIG_SNOWGLOBE_BOARD_SNOWGLOBE_BOARD.
-if(CONFIG_SNOWGLOBE_BOARD_SNOWGLOBE_BOARD)
-    list(APPEND MAIN_SRCS
-        "boards/snowglobe_board/board_snowglobe_board.cpp"
-        "boards/snowglobe_board/panel_out.cpp"
-        "boards/snowglobe_board/board_screen.c"
-        "boards/snowglobe_board/imu_mpu6050/src/mpu6050_driver.cpp"
-    )
-    list(APPEND MAIN_INCLUDES
-        "boards/snowglobe_board"
-        "boards/snowglobe_board/imu_mpu6050/include"
-    )
-else()
-    list(APPEND MAIN_SRCS
-        "boards/snowglobe_prod_board/board_snowglobe_prod_board.cpp"
-        "boards/snowglobe_prod_board/panel_out.cpp"
-        "boards/snowglobe_prod_board/board_screen.c"
-        "boards/snowglobe_prod_board/imu_lsm6ds3trc/src/lsm6ds3trc_driver.cpp"
-    )
-    list(APPEND MAIN_INCLUDES
-        "boards/snowglobe_prod_board"
-        "boards/snowglobe_prod_board/imu_lsm6ds3trc/include"
-    )
-endif()
-message(STATUS "SnowGlobe Kconfig board: dev=${CONFIG_SNOWGLOBE_BOARD_SNOWGLOBE_BOARD} prod=${CONFIG_SNOWGLOBE_BOARD_SNOWGLOBE_PROD_BOARD}")
-
-# --- Core 3D snowglobe mode (always compiled) -------------------------------
-list(APPEND MAIN_SRCS
-    "modes/snowglobe/snowglobe.cpp"
-    "modes/snowglobe/hud.cpp"
-    "modes/snowglobe/particles.cpp"
-    "modes/snowglobe/seasons.cpp"
-)
-list(APPEND MAIN_INCLUDES "modes/snowglobe")
-
-# --- Mode: weather (selected provider + city/weather web page) --------------
+# --- Feature: weather web page (provider lives in drivers/net/openmeteo) ----
 if(CONFIG_SNOWGLOBE_FEATURE_WEATHER AND NOT CONFIG_SNOWGLOBE_SNOW_ONLY)
-    list(APPEND MAIN_SRCS "modes/weather/web.cpp")
-    list(APPEND MAIN_INCLUDES "modes/weather")
-    list(APPEND WEB_EMBED_FILES "modes/weather/weather.html")
-
-    # Weather provider: only the Kconfig-selected implementation under
-    # main/weathers/<name>/ is compiled. The choice is only visible in
-    # menuconfig while the weather feature is enabled.
-    if(CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO)
-        list(APPEND MAIN_SRCS "weathers/openmeteo/src/openmeteo_provider.cpp")
-        list(APPEND MAIN_INCLUDES "weathers/openmeteo/include")
-    endif()
+    list(APPEND MAIN_SRCS "features/weather/web.cpp")
+    list(APPEND MAIN_INCLUDES "features/weather")
+    list(APPEND WEB_EMBED_FILES "features/weather/weather.html")
+    list(APPEND WEB_MODULE_REGISTERS "registerWeatherWebModule")
     set(MODE_WEATHER_ENABLED 1)
 endif()
 
@@ -121,103 +80,129 @@ if(CONFIG_SNOWGLOBE_MODEL_EARTH)
     set(MODE_EARTH_ENABLED 1)
 endif()
 
-# --- Mode: text overlay -----------------------------------------------------
+# --- Feature: text overlay ---------------------------------------------------
 if(CONFIG_SNOWGLOBE_FEATURE_TEXT)
     list(APPEND MAIN_SRCS
-        "modes/text/text_scene.cpp"
-        "modes/text/text_store.cpp"
-        "modes/text/web.cpp"
+        "features/text/text_scene.cpp"
+        "features/text/text_store.cpp"
+        "features/text/web.cpp"
     )
-    list(APPEND MAIN_INCLUDES "modes/text")
-    list(APPEND WEB_EMBED_FILES "modes/text/text.html")
+    list(APPEND MAIN_INCLUDES "features/text")
+    list(APPEND WEB_EMBED_FILES "features/text/text.html")
+    list(APPEND WEB_MODULE_REGISTERS "registerTextWebModule")
     set(MODE_TEXT_ENABLED 1)
 endif()
 
-# --- Mode: timed text -------------------------------------------------------
+# --- Feature: timed text -----------------------------------------------------
 if(CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT)
     list(APPEND MAIN_SRCS
-        "modes/timed_text/timed_text.cpp"
-        "modes/timed_text/web.cpp"
+        "features/timed_text/timed_text.cpp"
+        "features/timed_text/web.cpp"
     )
-    list(APPEND MAIN_INCLUDES "modes/timed_text")
-    list(APPEND WEB_EMBED_FILES "modes/timed_text/timed_text.html")
+    list(APPEND MAIN_INCLUDES "features/timed_text")
+    list(APPEND WEB_EMBED_FILES "features/timed_text/timed_text.html")
+    list(APPEND WEB_MODULE_REGISTERS "registerTimedTextWebModule")
     set(MODE_TIMED_TEXT_ENABLED 1)
 endif()
 
-# --- Mode: files / model & resource manager ---------------------------------
+# --- Feature: files / model & resource manager -------------------------------
 if(CONFIG_SNOWGLOBE_FEATURE_FILES)
-    list(APPEND MAIN_SRCS "modes/files/web.cpp")
-    list(APPEND MAIN_INCLUDES "modes/files")
-    list(APPEND WEB_EMBED_FILES "modes/files/files.html")
+    list(APPEND MAIN_SRCS "features/files/web.cpp")
+    list(APPEND MAIN_INCLUDES "features/files")
+    list(APPEND WEB_EMBED_FILES "features/files/files.html")
+    list(APPEND WEB_MODULE_REGISTERS "registerFilesWebModule")
     set(MODE_FILES_ENABLED 1)
 endif()
 
-# Diorama model: only the Kconfig-selected implementation (choice
-# SNOWGLOBE_MODEL_* under "Diorama model compiled into the firmware") is
-# compiled into the firmware. The dog model also owns the dog mode folder
-# (web page/API and emotion bubble). Within the compiled model, whether it is
-# selectable at runtime still comes from the littlefs manifest
-# /model/<id>.json (data/model/<id>.json).
+# --- Diorama modes: model + setup live inside each mode folder ---------------
 if(CONFIG_SNOWGLOBE_MODEL_EARTH)
     set(SNOWGLOBE_MODEL_ID "earth")
-    # Earth is a separate display mode: no diorama model is compiled.
 elseif(CONFIG_SNOWGLOBE_MODEL_DOG)
     set(SNOWGLOBE_MODEL_ID "dog")
     list(APPEND MAIN_SRCS
-        "models/model_dog/src/model_dog.cpp"
+        "modes/dog/model/src/model_dog.cpp"
         "modes/dog/dog_bubble.cpp"
+        "modes/dog/setup.cpp"
         "modes/dog/web.cpp"
     )
     list(APPEND MAIN_INCLUDES
-        "models/model_dog/include"
         "modes/dog"
+        "modes/dog/model/include"
     )
     list(APPEND WEB_EMBED_FILES "modes/dog/dog.html")
+    list(APPEND WEB_MODULE_REGISTERS "registerDogWebModule")
+    list(APPEND MODE_REGISTERS "registerDogMode")
 elseif(CONFIG_SNOWGLOBE_MODEL_TREE)
     set(SNOWGLOBE_MODEL_ID "tree")
-    list(APPEND MAIN_SRCS "models/model_tree/src/model_tree.cpp")
-    list(APPEND MAIN_INCLUDES "models/model_tree/include")
+    list(APPEND MAIN_SRCS
+        "modes/tree/model/src/model_tree.cpp"
+        "modes/tree/setup.cpp"
+    )
+    list(APPEND MAIN_INCLUDES
+        "modes/tree"
+        "modes/tree/model/include"
+    )
+    list(APPEND MODE_REGISTERS "registerTreeMode")
 elseif(CONFIG_SNOWGLOBE_MODEL_STANDEE)
     set(SNOWGLOBE_MODEL_ID "standee")
-    list(APPEND MAIN_SRCS "models/model_standee/src/model_standee.cpp")
-    list(APPEND MAIN_INCLUDES "models/model_standee/include")
+    list(APPEND MAIN_SRCS
+        "modes/standee/model/src/model_standee.cpp"
+        "modes/standee/setup.cpp"
+        "modes/standee/web.cpp"
+    )
+    list(APPEND MAIN_INCLUDES
+        "modes/standee"
+        "modes/standee/model/include"
+    )
+    list(APPEND WEB_MODULE_REGISTERS "registerStandeeWebModule")
+    list(APPEND MODE_REGISTERS "registerStandeeMode")
 else()
     set(SNOWGLOBE_MODEL_ID "house")
-    list(APPEND MAIN_SRCS "models/model_house/src/model_house.cpp")
-    list(APPEND MAIN_INCLUDES "models/model_house/include")
+    list(APPEND MAIN_SRCS
+        "modes/house/model/src/model_house.cpp"
+        "modes/house/setup.cpp"
+    )
+    list(APPEND MAIN_INCLUDES
+        "modes/house"
+        "modes/house/model/include"
+    )
+    list(APPEND MODE_REGISTERS "registerHouseMode")
 endif()
 
+set(MODE_WEB_REGISTRY_INC "// Auto-generated by main/CMakeLists.txt -- do not edit.\n")
+foreach(fn IN LISTS WEB_MODULE_REGISTERS)
+    string(APPEND MODE_WEB_REGISTRY_INC "WEB_MODULE_REGISTER(${fn})\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web_registry.inc"
+     CONTENT "${MODE_WEB_REGISTRY_INC}")
+
+set(MODE_REGISTRY_INC "// Auto-generated by main/CMakeLists.txt -- do not edit.\n")
+foreach(fn IN LISTS MODE_REGISTERS)
+    string(APPEND MODE_REGISTRY_INC "MODE_REGISTER(${fn})\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mode_registry.inc"
+     CONTENT "${MODE_REGISTRY_INC}")
+
 message(STATUS "SnowGlobe Kconfig mode/model: ${SNOWGLOBE_MODEL_ID} (house=${CONFIG_SNOWGLOBE_MODEL_HOUSE} dog=${CONFIG_SNOWGLOBE_MODEL_DOG} tree=${CONFIG_SNOWGLOBE_MODEL_TREE} standee=${CONFIG_SNOWGLOBE_MODEL_STANDEE} earth=${CONFIG_SNOWGLOBE_MODEL_EARTH})")
-message(STATUS "SnowGlobe Kconfig modes: weather=${MODE_WEATHER_ENABLED} (provider openmeteo=${CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO}) earth=${MODE_EARTH_ENABLED} text=${MODE_TEXT_ENABLED} timed_text=${MODE_TIMED_TEXT_ENABLED} files=${MODE_FILES_ENABLED} dog=${CONFIG_SNOWGLOBE_MODEL_DOG}")
+message(STATUS "SnowGlobe Kconfig modes: weather=${MODE_WEATHER_ENABLED} (provider openmeteo=${CONFIG_SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO}) earth=${MODE_EARTH_ENABLED} text=${MODE_TEXT_ENABLED} timed_text=${MODE_TIMED_TEXT_ENABLED} files=${MODE_FILES_ENABLED} dog=${CONFIG_SNOWGLOBE_MODEL_DOG} standee=${MODE_STANDEE_ENABLED}")
+message(STATUS "SnowGlobe web modules: ${WEB_MODULE_REGISTERS}; mode setups: ${MODE_REGISTERS}")
 
 idf_component_register(
     SRCS ${MAIN_SRCS}
     INCLUDE_DIRS ${MAIN_INCLUDES}
     EMBED_TXTFILES ${WEB_EMBED_FILES}
     REQUIRES
-        joltwallet__littlefs
+        bsp
+        middleware
+        drivers
         shapo-gfx
-        touchkey
-        esp_lcd_st77916
-        esp_lcd
-        esp_driver_gpio
-        esp_driver_spi
-        esp_driver_i2c
-        esp_driver_ledc
-        esp_adc
-        esp_hw_support
+        esp_http_client
+        esp_http_server
         esp_timer
+        esp_hw_support
         freertos
         nvs_flash
-        esp_wifi
-        esp_netif
-        esp_event
-        esp_http_server
-        esp_http_client
-        esp-tls
         mbedtls
-        mdns
-        lwip
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-error=format-truncation)
@@ -231,7 +216,7 @@ target_compile_definitions(${SHAPOGFX_LIB} PRIVATE
 # LittleFS resource partition image. Every display mode owns its own source
 # directory under data/modes/<mode>/ and only the selected mode is staged:
 #   data/modes/<house|dog|tree|standee>/model/<id>.json -> /model/<id>.json
-#   data/modes/snowglobe/common/{text,timed_text}/      -> /text, /timed_text
+#   data/app/snowglobe/common/{text,timed_text}/      -> /text, /timed_text
 #   data/modes/standee/standee/                         -> /standee
 #   data/modes/earth/earth/                             -> /earth
 #   data/config and unscoped root files are always carried over.
@@ -284,7 +269,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             else()
                 message(WARNING "${MODE_DATA_DIR}/model/${SNOWGLOBE_MODEL_ID}.json not found; the littlefs image will omit the model manifest")
             endif()
-            set(SNOWGLOBE_COMMON_DIR "${LITTLEFS_DATA_DIR}/modes/snowglobe/common")
+            set(SNOWGLOBE_COMMON_DIR "${LITTLEFS_DATA_DIR}/app/snowglobe/common")
             if(CONFIG_SNOWGLOBE_FEATURE_TEXT AND EXISTS "${SNOWGLOBE_COMMON_DIR}/text")
                 file(MAKE_DIRECTORY "${LITTLEFS_STAGE_DIR}/text")
                 file(COPY "${SNOWGLOBE_COMMON_DIR}/text/" DESTINATION "${LITTLEFS_STAGE_DIR}/text")

@@ -1,0 +1,34 @@
+menu "SnowGlobe Drivers"
+
+    choice SNOWGLOBE_WEATHER_PROVIDER
+        prompt "Weather provider compiled into the firmware"
+        depends on SNOWGLOBE_FEATURE_WEATHER
+        default SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO
+        help
+            Only the selected provider under components/drivers/net/<name>/ is
+            compiled. This choice is hidden unless Real weather is on.
+            To add a provider: create components/drivers/net/<name>/ exporting a
+            weather::ProviderDescriptor, add an entry to this choice, add
+            a block in main/CMakeLists.txt and register it in
+            main/boot/boot.cpp.
+
+        config SNOWGLOBE_WEATHER_PROVIDER_OPENMETEO
+            bool "Open-Meteo (HTTPS forecast + city geocoding)"
+    endchoice
+
+    config SNOWGLOBE_WIFI_STA_ONLY
+        bool "Turn off SoftAP and enable Wi-Fi modem sleep after connect"
+        default n
+        help
+            When enabled, once the station is connected the provisioning
+            SoftAP is stopped (Wi-Fi switches to STA-only) and the station
+            enables WIFI_PS_MIN_MODEM. This removes the always-on SoftAP
+            beacons and lets the radio sleep between DTIM beacons, which is
+            the main always-on Wi-Fi power saving. The SoftAP is only brought
+            back after POST /api/reprovision.
+
+            Keep this disabled (default) to stay in APSTA mode after
+            connecting: useful for test setups where the phone/PC stays on
+            the device hotspot or the SoftAP must remain visible. After
+            changing this option rebuild and reflash.
+endmenu

@@ -1,0 +1,26 @@
+{
+  "name": "立牌模型转换器",
+  "short_name": "立牌转换",
+  "description": "在浏览器本地把图片转换为 ShapoGFX 立牌资源（.sst）：抠白底、ARGB4444 贴图、轮廓拉伸侧壁，可下载或上传到设备。",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f7fa",
+  "theme_color": "#2d4038",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

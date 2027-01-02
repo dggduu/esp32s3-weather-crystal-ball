@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # ShapoGFX is an ESP-IDF component itself (named shapo-gfx), checked out at
-# components/shapo-gfx (v1.32.0). Export SHAPOGFX_PATH to point at another
+# components/shapo-gfx (v1.36.2). Export SHAPOGFX_PATH to point at another
 # checkout if needed.
 if(DEFINED ENV{SHAPOGFX_PATH})
     set(SHAPOGFX_PATH_DIR "$ENV{SHAPOGFX_PATH}")

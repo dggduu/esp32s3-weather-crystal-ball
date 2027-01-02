@@ -87,6 +87,13 @@ enum class PrimitiveType : uint8_t {
   POINTS, LINES, LINE_STRIP, LINE_LOOP       // unlit, 1 px (points: pointSize), not culled
 };
 
+struct MeshCluster {        // bounds of a run of triangles (see Clusters in Scene construction)
+  vec3f center; float radius;  // sphere, in the space of the vertices (after scale and bias)
+  int8_t axis[3];           // cone around the normals of the windings: axis x 127 ...
+  int8_t cutoff;            // ... and sine of the half angle x 127, rounded up; 127: no cone
+  uint16_t indexCount;      // the indices follow those of the cluster before
+};
+
 struct Primitive {
   PrimitiveType type;
   uint8_t flags;                         // reserved (was padding); 0
@@ -94,6 +101,8 @@ struct Primitive {
   const VertexBuffer *vertexBuffer;      // either vertex form
   const uint16_t *indices;
   const Material *material;  // nullptr: use the material set by setMaterial()
+  const MeshCluster *clusters = nullptr;  // TRIANGLES only; nullptr: none
+  uint16_t clusterCount = 0;
 };
 
 struct Config {                  // from defaultConfig(), adjusted as needed
@@ -158,11 +167,11 @@ struct DepthMap {
 };
 namespace DepthMapFlags {
 constexpr uint32_t WRITE = 1u << 0, INCLUDE_ADD = 1u << 1, MAP_ONLY = 1u << 2,
-                   CULL_FRONT = 1u << 3, CULL_BACK = 1u << 4, DEFAULT = WRITE;
+                   CULL_FRONT = 1u << 3, CULL_BACK = 1u << 4;
 }
 
 // Static scene description (see Static scenes)
-constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // members added so far (see "Room for later features" in Static scenes)
+constexpr uint16_t MODEL_FORMAT_VERSION = 5;  // members added so far (see "Room for later features" in Static scenes)
 struct Mesh  { const Primitive *primitives; uint16_t primitiveCount; uint16_t flags; };
 struct NodeTRS { vec3f translation; float rotation[4]; vec3f scale; };  // T * R * S = transform
 struct Skin  { const uint16_t *joints; const mat4f *inverseBind;  // joints as indices into Scene::nodes
@@ -212,7 +221,7 @@ of its own). Either may be set without the other.
 
 Translucency: a triangle is translucent when its material's blend mode is not
 `NONE` or when its texture is ARGB4444. Translucent spans do not remove spans behind
-them and are composited in list order.
+them and are composited in list order, also where they pass through each other.
 
 ## `Graphics3D`
 
@@ -228,6 +237,7 @@ class Graphics3D {
   void deinit();
 
   void beginScene(); void endScene();
+  void setBuildRows(int y, int rows);  // keep only what reaches these rows (see Building in bands)
   void beginLayer(uint32_t flags = 0); void endLayer();   // see Layers
   void loadIdentity();
   void translate(const vec3f &); void translate(float x, float y, float z);
@@ -257,6 +267,8 @@ class Graphics3D {
                int segments = 16, int heightDivs = 1, bool caps = true);
   void putTorus(const vec3f &center, float majorRadius, float minorRadius,
                 int majorSegments = 24, int minorSegments = 12);
+  float putMetaballs(const Metaball *balls, int count,   // the cell size used, 0: nothing put
+                     const MetaballParams &params = MetaballParams());
   void putLine(const vec3f &a, const vec3f &b);           // unlit segment
   void putWireCube(const vec3f &center, const vec3f &size); // 12 edges
 

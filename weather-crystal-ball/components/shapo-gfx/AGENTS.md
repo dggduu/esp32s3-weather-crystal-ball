@@ -42,8 +42,11 @@ Do not look for these; plan around them.
   your own converted with `lv_font_conv`. The bundled fonts cover ASCII only.
 - **No text layout.** `drawString()` draws at a position and handles `\n`; alignment and
   wrapping are yours, with `textMetrics()`.
-- **No depth buffer.** The 3D renderer sorts triangles per scanline; it has layers for
-  ordering what must not intersect. Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
+- **No depth buffer.** The 3D renderer resolves depth between the spans of each scanline.
+  Where polygons pass through each other the line is jagged, unless the library is built
+  with `SHAPOGFX3D_INTERSECT=1` (a few percent slower; two translucent polygons are never
+  split). Layers put one group of primitives in front of another whatever their depth.
+  Read `docsrc/gfx3d/concepts.rst` before a 3D scene.
 - **No built-in shadows, reflections or post-processing** in 3D. Lighting is per vertex
   (flat or Gouraud), plus textures and environment maps. Anything more is a custom
   shader (`SHAPOGFX3D_SHADER=1`, `docsrc/gfx3d/shader.rst`). Optional building blocks:
@@ -72,7 +75,7 @@ the concepts and has examples.
 | Custom vertex and span shaders | `include/shapoco/gfx3d/shader.hpp`, `docsrc/gfx3d/shader.rst` |
 | Compile-time options and their defaults | `docsrc/intro/getting_started.rst` ("Compile-time options") |
 | Too slow, out of memory | `docsrc/performance_tuning.rst` |
-| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `grassland3d`) |
+| Complete programs to imitate | `demo/` of [sgfx-examples](https://github.com/shapoco/sgfx-examples) (`demo2d`, `demorig`, `demo3d`, `shader3d`, `depth3d`, `rig3d`, `metaball3d`, `grassland3d`) |
 | 3D speed to expect of a chip | [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench) of sgfx-examples: triangle throughput, fill rate and more, measured on ESP32-P4, ESP32-S3, ESP32 and RP2350 |
 
 Without a clone: https://shapoco.github.io/shapo-gfx/llms.txt is an index of these
@@ -117,7 +120,10 @@ transparency from a key color.
 | Gradients, smooth curves, rounded shapes | Vector paths with a gradient brush and `setAntialias(true)` (`vg.hpp`) |
 | Fading something in | `setOpacity(0..255)` |
 | Glow, light, fire | `setBlendMode(BlendMode::ADD)` |
+| A person, an animal or another organic shape in 3D | Model it in Blender or a similar tool, export glTF, convert with `bin/gltf2cpp`; do not assemble it from `putSphereUV()`, `putCylinder()` and the like ("3D characters" below) |
+| Drops, slime or liquid metal that flows together (metaballs) | Fill an array of `Metaball` (radius 0: element not in use) and call `putMetaballs()` in every frame, early in the scene: it works in the free part of the triangle buffer and makes its mesh coarser where that is small |
 | A 3D model | `bin/gltf2cpp model.glb model.hpp`, then `putScene()` or `putNode()` |
+| A 3D scene with more triangles than the arena holds (`Stats::triDropped` > 0) and no fast memory to enlarge it | Build and render it in bands with `setBuildRows()`, repeating the scene's calls per band; convert large meshes with `bin/gltf2cpp --clusters 32` ("Example: Building in Bands" in `docsrc/gfx3d/graphics3d.rst`) |
 | A 3D character that walks, runs, jumps | A skinned glTF with its animations through gltf2cpp, posed by `rig::Instance` (`pose()`, `blend()` to mix, `update()`, `put()`), built with `SHAPOGFX3D_SKIN=1`; move the character yourself, the animations play in place |
 | What a tap on the 3D picture points at | `screenToRay(viewProj, x, y, w, h, origin, dir)`, then test the ray against your objects |
 | 2D over 3D | In each strip: `render()` first, then the `Graphics2D` calls |
@@ -159,6 +165,30 @@ made again.
   digits only has no room for descenders) and is taller than the letters, so text
   sits lower than its `y` suggests; place by the ink box when it matters
   (`docsrc/tools/font2cpp.rst`).
+
+### 3D characters: model them in Blender, not in code
+
+For people, animals and other organic shapes, prefer a model made in a 3D tool
+(Blender or whichever the user knows) and converted with `gltf2cpp` over a figure
+assembled at run time from basic shapes or computed vertices. It usually looks better:
+the body can be one smooth, textured surface, and the shape and the motions can be
+checked and corrected before they reach the application. Basic shapes are fine for
+simple geometric objects and placeholders.
+
+1. Ask whether the user has a model or wants to make one. Otherwise, if Blender is
+   installed, write a Python script that builds the mesh, the skeleton and the motions
+   and exports a `.glb`: `blender -b --python make_model.py`. If it is not installed,
+   say so and suggest it before falling back to basic shapes.
+2. Render the model to PNG files from several sides, and at several moments of each
+   motion, and look at them before converting.
+3. Convert: `bin/gltf2cpp --vertex-format packed --max-influences 2 model.glb model.hpp`.
+4. Keep the source, the `.glb` and the command in the project. Once the user has edited
+   the `.blend` file, that file is the source: do not overwrite it with the script.
+
+Make the body one welded mesh (by default the renderer does not split triangles that intersect),
+keep it to a few hundred triangles with the detail in the texture, and use bones, not
+shape keys. More in `docsrc/tools/gltf2cpp.rst` ("Characters: Model Them in a 3D Tool");
+`demo/rig3d/assets/cat/` of sgfx-examples is a complete example, with its scripts.
 
 ## Memory
 
@@ -219,3 +249,10 @@ PicoSystem (Pico SDK), and the demos built on them (`demo/`).
 The repository is a CMake library (`shapoco::gfx`), an ESP-IDF component (`shapo-gfx`)
 and a PlatformIO library. See `docsrc/intro/getting_started.rst`. The starters already
 contain the build files.
+
+For the Arduino IDE and arduino-cli, this repository does not work as a library as it is:
+use [sgfx-arduino](https://github.com/shapoco/sgfx-arduino), the same library repackaged
+(ESP32 family, RP2040 / RP2350; still experimental). Include `<ShapoGFX.h>` first there.
+The features that are opt-in here are on by default in it. Its `src/` is generated from
+this repository: fix a bug of the library here, not there. With PlatformIO use this
+repository, also with `framework = arduino`.

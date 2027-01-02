@@ -158,6 +158,6 @@ direct_dependencies:
 - espressif/touch_sensor_lowlevel
 - idf
 - joltwallet/littlefs
-manifest_hash: 8c26fb6932d76c5f936dd25ac163a33140ca89286a3c7c3b68066b153a97c236
+manifest_hash: 8ac94c25c21a276faff3cf412e2f3ae9a209cda90095fdbb5ba3f43e702ba3e7
 target: esp32s3
 version: 3.0.0

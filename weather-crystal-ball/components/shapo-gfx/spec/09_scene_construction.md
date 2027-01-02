@@ -27,9 +27,11 @@ front. Inside a layer the usual depth resolution applies. A scene that never cal
   depth plane (12 bytes less each, 8 with `SHAPOGFX3D_DEPTH_BITS=16`) and it is not sorted. Use it for geometry that
   is already ordered back to front; `setDepthBias()` has no effect in it.
 
-Layer order is resolved where spans meet (see [`render()`](12_rendering_pipeline.md#render)), so it also settles cases
-the depth comparison cannot, such as a polygon that spans a large depth range
-crossing another one.
+Layer order is resolved where spans meet (see [`render()`](12_rendering_pipeline.md#render)), before any depth is compared, so it
+also settles the order of primitives for which the depth comparison gives the wrong one,
+such as a polygon that spans a large depth range and what stands on it. Surfaces of one
+layer that really pass through each other are the subject of
+[Intersecting surfaces](12_rendering_pipeline.md#intersecting-surfaces-shapogfx3d_intersect).
 
 ## Primitive processing
 
@@ -45,10 +47,47 @@ lies beyond, computed when the first triangle that passes back-face culling need
 
 Triangles are discarded at this stage when they cross or lie in front of the near
 plane (no clipping), when back-face culling applies, when they lie wholly beside,
-above or below the screen or cover no scanline of it, when
+above or below the screen (or the rows of [`setBuildRows()`](#building-in-bands)) or cover no scanline of it, when
 the triangle buffer has no room left for their record (`Stats::triDropped`), or when
 one of their indices is outside the vertex buffer (`Stats::badIndices`). The index check makes it safe to draw
 data of unverified origin.
+
+### Clusters
+
+`Primitive::clusters` divides the indices of a `TRIANGLES` primitive into consecutive
+runs, each with a sphere around its triangles and a cone around the normals of their
+windings (`MeshCluster`, 24 bytes). `putPrimitive()` skips a run without reading its
+indices and vertices when the sphere lies wholly beyond a side of the screen, the rows
+of `setBuildRows()` or the near plane, or when all of its triangles face away: with `v`
+from the viewer to the center, `v . axis >= |v| sin(half angle) + radius` (for an
+orthographic projection `v` is the view direction and the radius does not count). The
+planes and the viewer are brought into the space of the vertices once per primitive, so
+any affine matrix is handled, one that mirrors included. The tests err on the side of
+drawing: the records, and so the picture, are those without clusters.
+
+Indices beyond the last cluster are processed as usual. The cone is not used for
+`DOUBLE_SIDED` materials, and no cluster is skipped where the bounds do not tell: with a
+vertex shader, on a skinned buffer while `setSkin()` is in effect, and while a depth map
+is open, which also takes what the camera does not see. The bounds are trusted: wrong
+ones make triangles disappear. The tests are done in `float` in every build.
+`gltf2cpp --clusters` generates them (see [Tools](14_tools.md#gltf2cpp)).
+
+### Building in bands
+
+`setBuildRows(y, rows)` restricts what is stored to the primitives that reach the rows
+`[y, y + rows)` of the screen (clipped to it). It is kept until the next call, over
+`beginScene()` too; `init()` sets the whole screen. A frame whose triangles do not fit in the arena
+is then drawn in bands: for each, `setBuildRows()`, the same calls from `beginScene()`
+to `endScene()`, `beginRender()`, `render()` for the rows of the band only, and
+`endRender()`. The records are those of the whole scene (they are not clipped to the
+band), so the bands together are the picture of the whole, byte for byte.
+Rows outside the band lack triangles and must not be rendered. Exceptions and costs:
+
+- All vertices are computed once per band, except those of clusters outside it.
+- A depth map is cleared and drawn again in every band.
+- `putMetaballs()` picks its cell size by the memory left, which differs from band to
+  band; where that is short the bands may not fit together.
+- `getStats()` tells about the band last built.
 
 ## Shapes
 
@@ -69,6 +108,46 @@ north pole; the icosphere uses the same equirectangular mapping with the seam an
 poles handled per face; cylinder/cone side u = around the axis, v = 0 at the top; plane
 u along +X, v along +Z; disk u/v = bounding square; torus u = around the ring, v =
 around the tube. All shape vertices are white (`VERTEX_WHITE`).
+
+## Metaballs
+
+```c++
+struct Metaball {
+  vec3f center;         // in the space of the current matrix
+  float radius;         // <= 0: not in use, skipped
+  float strength = 1;   // negative: dents the others
+};
+struct MetaballParams {
+  float cellSize = 0;   // 0: a third of the largest radius
+  float reach = 2;      // of the field, in radii (1.1 .. 4)
+  bool flat = false;    // a normal per facet
+};
+```
+
+`putMetaballs()` puts the common surface of the balls of an array as triangles of the
+current material. The array may have gaps: elements with a radius of 0 or less, a
+strength of 0 or numbers that are not finite are skipped. With R = `radius` x `reach`, the field of a ball at the
+distance d is `strength` x ((1 - d²/R²) / (1 - 1/`reach`²))², 0 beyond R; the surface runs
+where the sum is 1, so a ball alone with the strength 1 is the sphere of its radius.
+
+The field is sampled at the corners of cubic cells, on a lattice that is fixed in the
+space of the current matrix, and meshed by surface nets: a vertex in each cell that the surface
+passes through, and a quad across each lattice edge whose ends lie on different sides.
+Each vertex is moved onto the surface by one step of Newton's method (half a cell at
+most) and gets the slope of the field as its normal; with `flat` every quad gets
+the normal of its own diagonals. Texture coordinates are 0 and colors white. Triangles
+go through `putPrimitive()`, so shaders, lights, depth maps and culling apply. The
+calculation is in `float` in every build.
+
+Two slices of samples and the vertices of two layers of cells are held at a time, in
+the free part of the triangle buffer (see [Triangle buffer](11_memory_management.md#triangle-buffer)).
+The function estimates what the working memory and the triangles take and
+enlarges the cells by 2^(1/4) (19%) at a time until that fits. If the estimate turns out too small,
+everything put so far is taken back and larger cells are tried, so the surface may be
+coarse but has no holes. It should be called early in the scene, while most of the buffer is
+free. The return value is the cell size used, or 0 when nothing was put: without a
+usable ball of positive strength, or without room for the largest cells, which counts one
+`Stats::triDropped`.
 
 ## Points and lines
 
@@ -132,10 +211,10 @@ renderer reads none of the reserved members. (Version 2 appended `Material::shad
 which it does read; version 3 `Material::normalMap` and `VertexBuffer::tangents`,
 which only custom shaders read; version 4 `VertexBuffer::weights`, which the
 renderer reads with `SHAPOGFX3D_SKIN`, and `Node::skin`, which `gfx3d/rig.hpp`
-reads.) Where padding was, it holds them for
+reads; version 5 `Primitive::clusters` and `clusterCount`, which the renderer reads.) Where padding was, it holds them for
 free: `Material::alphaCutoff` / `wrap` / `shininess` (alpha test threshold, texture
 wrap modes, specular exponent), `Primitive::flags` (per-primitive options; `type` and
-`indexCount` moved next to it, so a `Primitive` is 16 bytes), `Mesh::flags`,
+`indexCount` moved next to it, so a `Primitive` is 24 bytes with its clusters), `Mesh::flags`,
 `Node::flags` and `Scene::nodeCount`. Appended: `Node::trs`, the translation /
 rotation / scale the transform was composed from (what an animation changes one
 component of; gltf2cpp emits it for nodes given as TRS, nullptr for a matrix), and
@@ -298,7 +377,7 @@ are added.
   vertex shader), covering the texels whose centers it covers. Points and lines are
   not drawn. Triangles with a vertex behind the map's viewer (`w <= 0`) are left out.
 - `setDepthMapFlags(flags)` applies to the triangles that follow and may change at any
-  time (`DepthMapFlags::DEFAULT`, `WRITE` alone, at `beginDepthMap()`):
+  time (`DepthMapFlags::WRITE` at `beginDepthMap()`):
 
   | Flag | |
   |---|---|

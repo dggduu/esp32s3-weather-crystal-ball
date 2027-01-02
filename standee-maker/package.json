@@ -1,0 +1,12 @@
+{
+  "name": "standee-maker",
+  "version": "1.0.0",
+  "description": "Browser-side image to ShapoGFX standee (.sst) converter: JS library + offline PWA",
+  "main": "standee_maker.js",
+  "browser": "standee_maker.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "python tests/reference_compare.py"
+  }
+}

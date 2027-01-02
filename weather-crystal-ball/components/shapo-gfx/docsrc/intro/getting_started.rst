@@ -184,6 +184,25 @@ Compile-time options such as disabling pixel formats also go in ``build_flags``.
        -D SHAPOGFX_FORMAT_GRAY1=0
        -D SHAPOGFX_FORMAT_RGB444=0
 
+Using with the Arduino IDE (experimental)
+================================================================================
+
+This repository cannot be installed as an Arduino library as it is. `sgfx-arduino <https://github.com/shapoco/sgfx-arduino>`__ is
+ShapoGFX repackaged for the Arduino IDE and arduino-cli, for the ESP32 family (arduino-esp32) and the RP2040 / RP2350 (arduino-pico).
+It is still experimental and not registered in the Library Manager: download the repository as a ZIP file and install it with
+**Sketch > Include Library > Add .ZIP Library...**.
+
+.. code-block:: cpp
+
+   #include <ShapoGFX.h>                // first: Arduino finds the library by it
+   #include <shapoco/gfx2d/fonts.hpp>   // the other headers can follow
+
+It differs from this repository in the defaults of the `Compile-time options`_: the features that are opt-in here are on there, and so is
+``SHAPOGFX3D_FIXED_POINT`` on the RP2040. Its
+`README <https://github.com/shapoco/sgfx-arduino#readme>`__ tells how to change them, and has an example sketch.
+
+With PlatformIO, use this repository also for ``framework = arduino`` (see above).
+
 Using without CMake or PlatformIO
 ================================================================================
 
@@ -227,6 +246,7 @@ Compile-time options
    "``SHAPOGFX3D_FOG``", "0", "1 enables fog (:doc:`../gfx3d/depth`). With 0, ``enableFog()`` / ``enableFogExp()`` do nothing (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_DEPTH_OUTPUT``", "0", "1 lets ``render()`` and streaming write the depth of each pixel (:doc:`../gfx3d/depth`). With 0, ``DepthOutput`` and ``StreamConfig::depth`` are ignored (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_DEPTH_MAP``", "0", "1 enables depth maps drawn while the scene is built, for shadow maps (:doc:`../gfx3d/depth`). With 0, ``beginDepthMap()`` does nothing (``gfx3d.cpp`` only)"
+   "``SHAPOGFX3D_INTERSECT``", "0", "1 cuts surfaces that pass through each other where they meet, at some cost in speed (""Intersecting Polygons"" in :doc:`../gfx3d/concepts`). With 0, the line where they meet is jagged (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_SKIN``", "0", "1 enables skinning: vertex buffers with ``VertexBuffer::weights`` are moved by the joint matrices of ``setSkin()`` (:doc:`../gfx3d/rig`). With 0, both are ignored and skinned meshes are drawn in their bind pose (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_SKIN_JOINTS``", "64", "Joint matrices of ``setSkin()`` that are used (1 to 256). The fixed-point build keeps their conversion in the arena, 48 bytes each (``gfx3d.cpp`` only)"
    "``SHAPOGFX3D_RIG``", "1", "0 removes keyframe animation of 3D scenes (``gfx3d/rig.hpp``). ``rig::Instance::init()`` returns false and everything else does nothing (``rig.cpp`` only)"

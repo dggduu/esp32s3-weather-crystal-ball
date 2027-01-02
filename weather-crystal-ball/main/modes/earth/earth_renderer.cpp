@@ -83,6 +83,8 @@ void EarthRenderer::beginFrame(float modelSpinYaw, float camYawRad, float camPit
   g3d_.translate(0.0f, 0.0f, -cameraDistance);
   g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
   atmosphere_.update(globeR, toSunView);
+  effect_.setCloudDrift(cloudDriftRad);
+  effect_.setVeilUniforms(&atmosphere_.veilUniforms());
   g3d_.scale(haloHalfWorld / atmosphere_.quadHalfSize(),
              haloHalfWorld / atmosphere_.quadHalfSize(), 1.0f);
   g3d_.setMaterial(atmosphere_.haloMaterial());
@@ -98,39 +100,11 @@ void EarthRenderer::beginFrame(float modelSpinYaw, float camYawRad, float camPit
 
   const g3::Primitive sphere = model_->primitive();
 
-  // Layer 1: opaque day Earth.
+  // Single combined surface pass: day map + additive night lights + clouds
+  // + atmospheric veil in one custom span shader (see earth_daynight.cpp).
   g3d_.beginLayer();
-  g3d_.setMaterial(effect_.dayMaterial());
+  g3d_.setMaterial(effect_.surfaceMaterial());
   g3d_.putPrimitive(sphere);
-
-  // Layer 2: night city lights (additive).
-  if (effect_.enabled()) {
-    g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
-    g3d_.setMaterial(effect_.nightMaterial());
-    g3d_.putPrimitive(sphere);
-  }
-
-  // Layer 3: clouds (additive, slightly larger sphere, drifting around the
-  // polar axis relative to the surface).
-  if (effect_.cloudConfigured() && effect_.cloudsEnabled()) {
-    g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
-    g3d_.pushState();
-    g3d_.rotate(cloudDriftRad, 0.0f, 1.0f, 0.0f);
-    g3d_.scale(1.012f, 1.012f, 1.012f);
-    g3d_.enableParallelLight(lightTravelModel, {1.0f, 1.0f, 1.0f, 1.0f});
-    g3d_.setMaterial(effect_.cloudMaterial());
-    g3d_.putPrimitive(sphere);
-    g3d_.popState();
-  }
-
-  // Layer 4: surface haze veil in view space, in front of the Earth.
-  g3d_.loadIdentity();
-  g3d_.translate(0.0f, 0.0f, -cameraDistance);
-  g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
-  g3d_.scale(veilHalfWorld / atmosphere_.quadHalfSize(),
-             veilHalfWorld / atmosphere_.quadHalfSize(), 1.0f);
-  g3d_.setMaterial(atmosphere_.veilMaterial());
-  g3d_.putPrimitive(atmosphere_.primitive());
 
   g3d_.endScene();
   g3d_.beginRender();

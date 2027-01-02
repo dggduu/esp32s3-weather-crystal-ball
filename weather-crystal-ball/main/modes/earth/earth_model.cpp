@@ -1,4 +1,5 @@
 #include "earth_model.hpp"
+#include "snow_log.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ void EarthModel::build() {
       platform::alloc(static_cast<size_t>(indexCount_) * sizeof(uint16_t),
                       platform::Memory::LARGE));
   if (!vertices_ || !indices_) {
-    std::printf("earth: model allocation failed (%d verts, %d idx)\n",
+    SNOW_LOG("earth: model allocation failed (%d verts, %d idx)\n",
                 vertexCount_, indexCount_);
     vertexCount_ = indexCount_ = 0;
     return;

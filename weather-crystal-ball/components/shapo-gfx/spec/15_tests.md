@@ -25,6 +25,7 @@ the suite is run with it both ways (`-DSHAPOGFX2D_FIXED_POINT=0` / `=1`).
 | `test/fixed_test.cpp` | `SHAPOGFX2D_FIXED_POINT` |
 | `test/lvfont_test.cpp` | LVGL fonts, UTF-8 |
 | `test/text_effect_test.cpp` | text outlines and shadows |
+| `test/macro_test.cpp` | that the public headers use no name that Arduino cores and libraries define as a macro (`DEFAULT`, `F()`, ...); compiled only |
 | `test/check.hpp`, `test/test_main.cpp` | the check macros and the runner |
 
 `test/data` holds the inputs and the headers generated from them, which
@@ -230,7 +231,10 @@ The test includes the internal header for the helpers.
   point size, near-plane clipping, depth bias.
 - Watertight shared edges (no background pixel inside the silhouette of a subdivided
   plane or an icosphere) and exact coverage of a triangle with a vertex far beyond the
-  guard band (float build).
+  guard band (float build); depth, colors and texture coordinates of a triangle clipped to
+  the guard band against a small triangle on the same plane.
+- A smooth triangle with color gradients too steep for its record: stored flat, in the
+  memory of a flat one, its neighbors undisturbed.
 - Vertex colors that stay within the vertex values: a fan fading to black at its
   rim, and a triangle whose reference pixel lies 7680 pixels beside the screen, whose
   colors on the screen must match the exact interpolation within a step of RGB565.
@@ -238,13 +242,28 @@ The test includes the internal header for the helpers.
   by one, farthest first, and against the region cut into columns, byte for byte.
 - Coplanar primitives: of opaque ones the first added is seen, a translucent one only
   over an opaque one added before it; in a layer without depth the last added is seen.
+- Two surfaces that pass through each other, opaque and translucent, in both orders,
+  against the line computed for them; in separate layers the later one is in front; span
+  pools too small for the pieces. The suite is run with `SHAPOGFX3D_INTERSECT` both ways.
 - Environment maps: the projection and its inverse, mirrors that show the right side of
   the world whichever way the camera looks, nothing but sky around the top of a coarse
   sphere, and spheres seen from all around, the poles and the seam of the map included,
   against the reflection computed per pixel. The suite is run with
   `SHAPOGFX3D_ENV_MAP_DISC` both ways while that option exists.
+- Metaballs: a ball alone against the sphere of its radius for several reaches and cell
+  sizes, facets, balls that join and are parted by a negative one, gaps in the array,
+  nothing to draw, extreme sizes; an arena filled to every level before them, which must
+  give larger cells but no holes and leave the triangles before them untouched.
 - Two halves rendered on two threads with two render contexts against a single call,
   byte for byte (checked with ThreadSanitizer).
+- A scene of opaque, translucent and clipped triangles, lines and points built in bands
+  of half the screen, 7 rows and 1 row (`setBuildRows()`) against the whole, byte for byte.
+- Clusters: 401 random meshes of small patches, some with two parallel patches in one
+  cluster, under random matrices (mirrored and sheared ones too), perspective and
+  orthographic projections and rows: the same picture and number of triangles as without
+  clusters; that clusters out of sight are not read is seen by indices out of range. A cluster
+  beside the screen is kept with a skin or a vertex shader that moves it into view, and
+  for a depth map.
 
 ## Custom shaders (`test/shader_test.cpp`)
 
@@ -262,6 +281,8 @@ The test includes the internal header for the helpers.
   build (`scalar`): the suite is run with `SHAPOGFX3D_FIXED_POINT` both ways.
 - Coordinates of an untextured material, depth, another texture, a row buffer in
   another format, the table of seven.
+- Metaballs of a shader that takes coordinates are as coarse as textured ones in small
+  arenas.
 - Without the option `Material::shader` changes nothing.
 
 ## Fog and depth (`test/depth_test.cpp`)
@@ -304,6 +325,10 @@ share no vertex, one opaque and one that blends, converted as usual and with
 `--no-optimize`. The equal vertices are merged, the opaque grid needs at most a
 quarter more vertices computed (a cache of 64 entries) than it has, the blended one keeps its
 triangles corner by corner, and both headers draw the same pixels.
+Clusters: the same model converted with `--clusters 32`. The runs add up to the indices,
+every corner lies in its sphere and every normal in its cone, the primitive that blends
+has none, and the picture and the number of stored triangles are those without them from
+24 sides.
 Compressed images (`img2cpp --compress`): the headers of a small and a larger image
 in two formats expand to exactly the pixels of the uncompressed headers (fixed,
 dynamic and, at level 0, stored blocks) without touching guard bytes around the

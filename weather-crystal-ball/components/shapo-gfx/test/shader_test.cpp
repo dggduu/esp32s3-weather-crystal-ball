@@ -159,7 +159,11 @@ static void testPassThrough() {
                (s->span && c.tex && SHAPOGFX3D_CORRECT_PERSPECTIVE == 2) ||
                (s == &pieces && SHAPOGFX3D_GOURAUD_STEP > 1) ||
                (s == &pieces && !SHAPOGFX3D_GOURAUD)));
-        if (exact) {
+        if (exact && s == &pieces && !c.tex && c.blend == g3::BlendMode::NONE) {
+          // Pieces also restart the blocks of a color that changes slowly:
+          // one step of a channel at most
+          CHECK_EQ(differing(ref, out, format == Pf::RGB444 ? 0 : 9), 0);
+        } else if (exact) {
           CHECK(std::memcmp(ref.pixels(), out.pixels(), ref.bytes()) == 0);
         } else {
           CHECK(differing(ref, out, 40) < W * H / 25);
@@ -334,6 +338,36 @@ static void testUvFlag() {
   ctx.drawStandard(a);
 }
 // The same texels in half the size: the size of the new texture counts
+// Metaballs plan for records with coordinates: as coarse as with a texture
+// where the buffer is small, not coarser after a try that did not fit
+static void testUvMetaballs() {
+  static const g3::Shader s = {nullptr, fsBufferUv, nullptr,
+                               g3::ShaderFlags::UV};
+  const g3::Material m = material(&s);
+  g3::Material textured = material(nullptr);
+  textured.texture = &T16;
+  g3::Metaball balls[4];
+  for (int i = 0; i < 4; i++) balls[i] = {{10 + i * 4.0f, -12, -6}, 3};
+  g3::MetaballParams p;
+  p.cellSize = 0.25f;
+  g3::Graphics3D r;
+  bool coarser = false;
+  for (size_t kb = 24; kb <= 96; kb += 8) {
+    r.init(W, H, arena, std::min(sizeof(arena), kb * 1024));
+    float used[2];
+    for (int i = 0; i < 2; i++) {
+      beginScreen(r);
+      r.setMaterial(i ? m : textured);
+      used[i] = r.putMetaballs(balls, 4, p);
+      r.endScene();
+      CHECK_EQ(r.getStats().triDropped, 0);
+    }
+    CHECK(used[0] > 0 && used[0] == used[1]);
+    coarser |= used[0] > p.cellSize;
+  }
+  CHECK(coarser);
+}
+
 static void testSetTexture() {
 #if SHAPOGFX_FORMAT_RGB565_SWAPPED
   static uint16_t half[8 * 8];
@@ -611,6 +645,7 @@ void testShader() {
   testBuffer();
 #if SHAPOGFX3D_TEXTURE
   testUvFlag();
+  testUvMetaballs();
   testSetTexture();
 #endif
 #endif

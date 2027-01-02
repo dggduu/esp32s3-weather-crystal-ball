@@ -1,0 +1,114 @@
+menu "SnowGlobe Board (BSP)"
+
+# =====================================================================
+# Hardware target
+# =====================================================================
+
+choice SNOWGLOBE_BOARD
+    prompt "Board (BSP) this firmware runs on"
+    default SNOWGLOBE_BOARD_SNOWGLOBE_PROD_BOARD
+    help
+        Pick the PCB this firmware is built for. Only the selected folder
+        under components/bsp/<board>/ is compiled; it owns that board's pins
+        (board_config.h), IMU sensor driver and battery sensing.
+
+        Upper layers never talk to pins or chips directly: they only use
+        the board::BaseBoard API (screen size, memory, frame loop, IMU, key
+        events, battery). The shared runtime for the ST77916 + TouchKey
+        family lives in components/bsp/base_board/bsp_board.*; the display driver is in
+        components/drivers/display/st77916/ and the touch-key backend in components/drivers/key/esp32_touch/.
+
+        Porting to a new board = add components/bsp/<new_board>/ implementing
+        board::BaseBoard (or deriving board::BspBoard), then add it to this
+        choice and to main/CMakeLists.txt. Nothing else changes.
+
+    config SNOWGLOBE_BOARD_SNOWGLOBE_PROD_BOARD
+        bool "Production board: ESP32-S3R8 + ST77916 360x360 QSPI + TouchKey + LSM6DS3TR-C"
+        help
+            The "电子水晶球" production PCB: 360x360 BOE 1.8" ST77916 QSPI
+            panel, GPIO6 copper-foil TouchKey, LSM6DS3TR-C IMU on I2C
+            GPIO17/18 and a 1:1 battery divider on GPIO4.
+
+    config SNOWGLOBE_BOARD_SNOWGLOBE_BOARD
+        bool "Development board: ESP32-S3 + ST77916 360x360 QSPI + TouchKey + MPU6050"
+        help
+            Bring-up setup built from a minimal ESP32-S3 dev board plus
+            a BOE 1.8" ST77916 module and an MPU6050 breakout (I2C
+            GPIO17/18). It has no battery sensing.
+endchoice
+# =====================================================================
+# Power and backlight
+# =====================================================================
+
+
+    config SNOWGLOBE_BACKLIGHT_LOW_BATTERY_PCT
+        int "Battery percent below which the backlight dims to 30%"
+        range 1 100
+        default 25
+        help
+            Below this battery percentage the backlight target brightness
+            is reduced to 30% with a smooth fade; at or above it the
+            backlight runs at 100%. Boards without battery sensing always
+            stay at 100%.
+
+    config SNOWGLOBE_IDLE_MODE
+        bool "Idle power saving: dim backlight and drop frame rate when idle"
+        default n
+        help
+            After SNOWGLOBE_IDLE_TIMEOUT_S seconds without TouchKey activity
+            or IMU motion, the board enters idle mode: the backlight fades to
+            SNOWGLOBE_IDLE_BACKLIGHT_PCT and the render loop drops to
+            SNOWGLOBE_IDLE_FPS frames per second (the radio, Wi-Fi and timers
+            keep running). A touch or picking the ball up restores full
+            brightness and frame rate immediately.
+
+            Off by default (keeps full brightness / full frame rate for bench
+            testing). Enable it for battery-powered use.
+
+    config SNOWGLOBE_IDLE_TIMEOUT_S
+        int "Idle mode: seconds without touch/IMU motion before idle starts"
+        depends on SNOWGLOBE_IDLE_MODE
+        range 5 3600
+        default 60
+
+    config SNOWGLOBE_IDLE_BACKLIGHT_PCT
+        int "Idle mode: backlight percent while idle"
+        depends on SNOWGLOBE_IDLE_MODE
+        range 0 100
+        default 30
+        help
+            0 turns the backlight completely off while idle (touch or motion
+            turns it back on); 100 keeps the current brightness and only the
+            frame-rate drop applies.
+
+    config SNOWGLOBE_IDLE_FPS
+        int "Idle mode: render frames per second while idle"
+        depends on SNOWGLOBE_IDLE_MODE
+        range 1 60
+        default 2
+        help
+            Frames per second rendered while idle (60 = effectively no frame
+            limit). The loop still polls the TouchKey every ~10 ms so wake-up
+            is immediate; the snow animation just advances in bigger steps.
+
+    config SNOWGLOBE_STANDBY_MODE
+        bool "Standby: deep sleep (power off) after a long idle period"
+        default n
+        help
+            After SNOWGLOBE_STANDBY_TIMEOUT_S seconds with no TouchKey
+            activity, fade the backlight out and enter deep sleep ("power
+            off"). The TouchKey is armed as the wake-up source: touching it
+            wakes the chip, which reboots and fades the backlight in again.
+            Off by default.
+
+    config SNOWGLOBE_STANDBY_TIMEOUT_S
+        int "Standby: seconds without touch before deep sleep"
+        depends on SNOWGLOBE_STANDBY_MODE
+        range 10 86400
+        default 600
+        help
+            Idle time before deep sleep, counted from the last TouchKey
+            activity (IMU motion does not reset this timer, so a ball sitting
+            on a moving shelf still powers off). Default 10 minutes.
+
+endmenu

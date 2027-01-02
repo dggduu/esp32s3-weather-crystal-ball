@@ -1,4 +1,5 @@
 #include "earth_geo.hpp"
+#include "snow_log.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -73,12 +74,12 @@ bool httpGet(const char *url, char *body, int cap, int &len) {
   const int status = esp_http_client_get_status_code(client);
   esp_http_client_cleanup(client);
   if (err != ESP_OK || status != 200 || ctx.overflow || ctx.len <= 0) {
-    std::printf("earth_geo: GET failed (%s, status %d, err %s)\n", url, status,
+    SNOW_LOG("earth_geo: GET failed (%s, status %d, err %s)\n", url, status,
                 esp_err_to_name(err));
     return false;
   }
   len = ctx.len;
-  std::printf("earth_geo: GET %s -> %d bytes in %lld ms\n", url, len,
+  SNOW_LOG("earth_geo: GET %s -> %d bytes in %lld ms\n", url, len,
               (long long)((esp_timer_get_time() - t0) / 1000));
   return true;
 }
@@ -201,6 +202,14 @@ bool parseIpApiCo(const json_lite::Document &doc, Location &out) {
 }
 
 bool fetchOnce(Location &out) {
+  // Verbose-build diagnostic: this fetch used to run while internal RAM was
+  // at its boot-time low (see geoTask), so log the headroom it starts with.
+  SNOW_LOG("earth_geo: heap before fetch: internal free %u largest %u, "
+           "PSRAM free %u largest %u\n",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   char *body = static_cast<char *>(heap_caps_malloc(kBodyCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!body) body = static_cast<char *>(std::malloc(kBodyCap));
   void *docMem = heap_caps_malloc(sizeof(json_lite::Document), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -231,7 +240,7 @@ bool fetchOnce(Location &out) {
     doc->strUsed = 0;
     doc->root = nullptr;
     if (!doc->parse(body, static_cast<size_t>(len)) || !doc->root) {
-      std::printf("earth_geo: JSON parse failed (%d bytes)\n", len);
+      SNOW_LOG("earth_geo: JSON parse failed (%d bytes)\n", len);
       continue;
     }
     bool parsed = false;
@@ -252,7 +261,13 @@ bool fetchOnce(Location &out) {
 
 void geoTask(void *) {
   for (;;) {
-    if (!net::connected()) {
+    // The first fetch used to run immediately after Wi-Fi connects -- exactly
+    // at the boot burst (SNTP, mDNS, httpd and the first weather refresh all
+    // together). Internal RAM bottomed out there: lwIP failed to allocate its
+    // 84-byte per-thread semaphore ("thread_sem_init: out of memory") and
+    // netconn_gethostbyname_n crashed on the NULL. IP location is not
+    // time-critical, so wait out the burst before the first HTTPS request.
+    if (!net::connected() || net::uptimeSeconds() < 20) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
@@ -267,7 +282,7 @@ void geoTask(void *) {
       sPending = loc;
       sHasPending = true;
       taskEXIT_CRITICAL(&sMux);
-      std::printf("earth_geo: IP location %s, %s (%.2f, %.2f) tz %s offset %+d min\n",
+      SNOW_LOG("earth_geo: IP location %s, %s (%.2f, %.2f) tz %s offset %+d min\n",
                   loc.city, loc.country, (double)loc.lat, (double)loc.lon,
                   loc.timezoneId, loc.utcOffsetMin);
       // One successful lookup is enough; the Earth stays on this location.
@@ -283,8 +298,28 @@ void geoTask(void *) {
 void start() {
   if (sStarted) return;
   sStarted = true;
-  if (xTaskCreate(geoTask, "earth_geo", 10240, nullptr, 3, nullptr) != pdPASS) {
-    std::printf("earth_geo: task creation failed, using city_store fallback\n");
+  // 10 KiB from internal RAM right at the boot peak was part of why lwIP's
+  // thread-semaphore allocation ran out of internal memory (see geoTask):
+  // keep the stack in PSRAM like netTask / dnsTask, with an internal-stack
+  // fallback if PSRAM is unavailable.
+  constexpr uint32_t kGeoStackBytes = 10240;
+  static StackType_t *s_stack = nullptr;
+  static StaticTask_t s_tcb;
+  s_stack = static_cast<StackType_t *>(heap_caps_aligned_alloc(
+      16, kGeoStackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  TaskHandle_t handle = nullptr;
+  if (s_stack) {
+    handle = xTaskCreateStaticPinnedToCore(geoTask, "earth_geo", kGeoStackBytes,
+                                           nullptr, 3, s_stack, &s_tcb, 1);
+    if (handle == nullptr) {
+      heap_caps_free(s_stack);
+      s_stack = nullptr;
+    }
+  }
+  if (handle == nullptr &&
+      xTaskCreate(geoTask, "earth_geo", kGeoStackBytes, nullptr, 3,
+                  nullptr) != pdPASS) {
+    SNOW_LOG("earth_geo: task creation failed, using city_store fallback\n");
     sStarted = false;
   }
 }

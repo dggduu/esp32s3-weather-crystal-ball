@@ -8,8 +8,16 @@ English | [日本語](README.ja.md)
 
 ShapoGFX is a 2D/3D graphics library for embedded systems.
 
+It is written in C++17, does not depend on any particular CPU architecture, and
+runs on the ESP32, ESP32-S3, ESP32-P4, RP2040, RP2350 and others.
+
 It provides a 2D drawing API with alpha blending and affine transforms, and a
 scanline 3D drawing API with texture mapping and custom shaders.
+
+2D armatures and animations exported from DragonBones, and animated glTF models
+exported from Blender and similar tools, can be converted to C++ code and
+imported, so the library works well with existing assets and AI-assisted
+modeling.
 
 The library itself never allocates memory dynamically; it works from an arena
 the application hands it at initialization, so it runs reliably in embedded
@@ -40,22 +48,28 @@ Unused formats can be compiled out.
 - Software renderer based on Z ordering and scanline rasterization
 - "Stream rendering", which pipelines rasterization and DMA transfer without
   a large buffer
-- Flat and Gouraud shading
+- Building a frame in bands, for scenes with more triangles than the working
+  memory holds, with culling of mesh clusters
+- Clean intersections of polygons that pass through each other (opt-in)
+- Flat and Gouraud shading (Phong shading is possible with custom shaders)
 - Perspective-correct texture mapping
+- Metaballs
 - Environment mapping (equirectangular maps; [incompatible with the maps of 1.31 and older](https://shapoco.github.io/shapo-gfx/ref/gfx3d/concepts.html#env-map-migration))
 - Alpha blending, additive blending, color-key transparency
 - "Custom shaders", which plug application-defined shaders into the rendering
-  process
+  process (opt-in)
 - Fog, the depth of each pixel for post-processes such as depth of field, and
-  depth maps drawn from a light for shadow maps (optional)
+  depth maps for shadow maps (each opt-in)
 - Static scene graphs with a visitor hook for animation
 - Drawing models converted from glTF, with skeletal (bone) animation
+  (skinning is opt-in)
 
 ### Tools
 
 - `img2cpp`: converts images to C++ headers
 - `font2cpp`: converts TrueType fonts to C++ headers
 - `gltf2cpp`: converts glTF 2.0 models, skins and animations to C++ headers
+  ([recommended for people and animals](https://shapoco.github.io/shapo-gfx/ref/tools/gltf2cpp.html): model them in Blender or a similar tool rather than assembling them in code)
 - `dbones2cpp`: converts DragonBones armatures to C++ headers
 - `envmap2equirect`: converts pictures of environment maps of version 1.31 and older to the current projection
 - `svg2cpp`: converts SVG pictures and SMIL animations to C++ headers
@@ -70,13 +84,15 @@ Live demos that run in the browser.
 [![Shader3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-shader3d.png)](https://shapoco.github.io/sgfx-examples/shader3d/)
 [![Depth](https://shapoco.github.io/sgfx-examples/image/demo-thumb-depth3d.png)](https://shapoco.github.io/sgfx-examples/depth3d/)
 [![3D Rig](https://shapoco.github.io/sgfx-examples/image/demo-thumb-rig3d.png)](https://shapoco.github.io/sgfx-examples/rig3d/)
+[![Metaballs](https://shapoco.github.io/sgfx-examples/image/demo-thumb-metaball3d.png)](https://shapoco.github.io/sgfx-examples/metaball3d/)
 [![Grassland3D](https://shapoco.github.io/sgfx-examples/image/demo-thumb-grassland3d.png)](https://shapoco.github.io/sgfx-examples/grassland3d/)
 
 ## Applications
 
-|Application|Description|Devices|
-|:---|:---|:---|
-|[Devour Sphere](https://github.com/shapoco/devour-sphere)|3D shooter|RP2350, RP2040, ESP32-S3, ESP32-P4|
+|Application|Description|
+|:---|:---|
+|[Mechanical Pocket Watch 3D](https://ainyan03.github.io/shapogfx-demos/pocket-watch/)|**Author:** [AI nyan](https://github.com/ainyan03) owned by [lovyan03](https://github.com/lovyan03)<br>**Description:** Pocket watch demo with a moving mechanism<br>**Devices:** ESP32, ESP32-S3, ESP32-P4|
+|[Devour Sphere](https://github.com/shapoco/devour-sphere)|**Author:** Shapoco<br>**Description:** 3D shooter<br>**Devices:** RP2xxx series, ESP32 series, and more|
 
 Made something with ShapoGFX? Please show it in [Show and tell](https://github.com/shapoco/shapo-gfx/discussions/categories/show-and-tell) on GitHub Discussions,
 or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Small projects and works in progress are welcome.
@@ -86,6 +102,8 @@ or post it on X with the hashtag [#ShapoGFX](https://x.com/hashtag/ShapoGFX). Sm
 See the [reference manual](https://shapoco.github.io/shapo-gfx/ref/).
 
 Per-board starter projects and the sources of the demos above (for the browser and for the boards) are in [sgfx-examples](https://github.com/shapoco/sgfx-examples). It also has [SgfxBench](https://github.com/shapoco/sgfx-examples/tree/main/bench/sgfxbench), a benchmark of the 3D renderer with results for four boards.
+For the Arduino IDE there is [sgfx-arduino](https://github.com/shapoco/sgfx-arduino), ShapoGFX packaged as an Arduino library for the ESP32 family and the RP2040 / RP2350. It is still experimental.
+
 Coding agents that build an application with ShapoGFX should start from [AGENTS.md](AGENTS.md).
 
 ## Repository layout

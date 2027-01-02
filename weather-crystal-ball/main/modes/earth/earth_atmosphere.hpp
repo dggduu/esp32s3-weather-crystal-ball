@@ -52,8 +52,9 @@ struct AtmosphereVeilUniforms {
 };
 }  // namespace detail
 
-// Atmospheric scattering built from ShapoGFX custom SPAN shaders
-// (SHAPOGFX3D_SHADER=1), not from a 2D gradient or post-processing:
+// Atmospheric scattering. The outer halo is a custom SPAN shader pass; the
+// surface veil is folded into the combined Earth surface shader
+// (earth_daynight.cpp) to avoid a separate full-screen pass:
 //
 //   1. Halo  (first, back layer):  additive quad behind the Earth; radial
 //      falloff outside the silhouette, brighter on the sunlit limb.
@@ -81,7 +82,7 @@ class AtmosphereEffect {
   void update(float globeRadiusPx, const g3::vec3f &sunDirToSun);
 
   const g3::Material &haloMaterial() const { return haloMaterial_; }
-  const g3::Material &veilMaterial() const { return veilMaterial_; }
+  const detail::AtmosphereVeilUniforms &veilUniforms() const { return veilUniforms_; }
   // Shared camera-facing quad (both passes use the same vertex buffer).
   const g3::Primitive &primitive() const { return primitive_; }
   static constexpr float quadHalfSize() { return kQuadHalfSize; }
@@ -92,9 +93,7 @@ class AtmosphereEffect {
   detail::AtmosphereHaloUniforms haloUniforms_{};
   detail::AtmosphereVeilUniforms veilUniforms_{};
   g3::Shader haloShader_{};
-  g3::Shader veilShader_{};
   g3::Material haloMaterial_{};
-  g3::Material veilMaterial_{};
   std::array<g3::Vertex, 4> vertices_{};
   std::array<uint16_t, 6> indices_{0, 1, 2, 0, 2, 3};
   g3::VertexBuffer vb_{};

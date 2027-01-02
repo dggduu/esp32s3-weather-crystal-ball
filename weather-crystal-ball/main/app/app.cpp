@@ -30,6 +30,7 @@
 // sunrise/sunset. Without them the globe stays at night.
 
 #include "app.hpp"
+#include "snow_log.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -52,21 +53,6 @@
 #endif
 #include "storage.hpp"
 #include "weather_service.hpp"
-// Only the Kconfig-selected diorama model is compiled into the firmware.
-#if CONFIG_SNOWGLOBE_MODEL_EARTH
-// Earth mode compiles no diorama model.
-#elif defined(CONFIG_SNOWGLOBE_MODEL_DOG)
-#include "model_dog.hpp"
-#elif defined(CONFIG_SNOWGLOBE_MODEL_TREE)
-#include "model_tree.hpp"
-#elif defined(CONFIG_SNOWGLOBE_MODEL_STANDEE)
-#include "model_standee.hpp"
-#else
-#include "model_house.hpp"
-#endif
-#if defined(CONFIG_SNOWGLOBE_MODEL_DOG)
-#include "dog_bubble.hpp"
-#endif
 #include "snowglobe.hpp"
 #if CONFIG_SNOWGLOBE_MODEL_EARTH
 #include "earth_scene.hpp"
@@ -135,24 +121,8 @@ void setPendingSelect(ResourceKind kind, const char *id) {
   unlockPending();
 }
 
-// The single diorama model compiled into this firmware (Kconfig choice
-// SNOWGLOBE_MODEL under "Diorama model compiled into the firmware").
-const ModelDescriptor *compiledModelDescriptor() {
-#if CONFIG_SNOWGLOBE_MODEL_EARTH
-  return nullptr;
-#elif defined(CONFIG_SNOWGLOBE_MODEL_DOG)
-  return &dogModelDescriptor();
-#elif defined(CONFIG_SNOWGLOBE_MODEL_TREE)
-  return &treeModelDescriptor();
-#elif defined(CONFIG_SNOWGLOBE_MODEL_STANDEE)
-  return &standeeModelDescriptor();
-#else
-  return &houseModelDescriptor();
-#endif
-}
-
 const char *bootDefaultModelId() {
-  const ModelDescriptor *d = compiledModelDescriptor();
+  const ModelDescriptor *d = compiledModel();
   return d && d->id ? d->id : "house";
 }
 
@@ -161,7 +131,7 @@ const char *bootDefaultModelId() {
 // /littlefs/model/<id>.json (data/model/<id>.json in the littlefs image).
 const ModelDescriptor *builtinModelFor(const char *id) {
   if (!id || !*id) return nullptr;
-  const ModelDescriptor *d = compiledModelDescriptor();
+  const ModelDescriptor *d = compiledModel();
   if (d && d->id && !std::strcmp(d->id, id)) return d;
   return nullptr;
 }
@@ -209,12 +179,12 @@ void rescanModels() {
   }
   if (modelCount() == 0) {
     // Littlefs image without the compiled model's manifest: keep the globe usable.
-    const ModelDescriptor *fallback = compiledModelDescriptor();
+    const ModelDescriptor *fallback = compiledModel();
     if (fallback) registerModel(*fallback);
-    std::printf("snowglobe: no manifest for compiled model, falling back to %s\n",
+    SNOW_LOG("snowglobe: no manifest for compiled model, falling back to %s\n",
                 bootDefaultModelId());
   }
-  std::printf("snowglobe: %d model(s) available from /model (%d manifest(s) for uncompiled models ignored)\n",
+  SNOW_LOG("snowglobe: %d model(s) available from /model (%d manifest(s) for uncompiled models ignored)\n",
               modelCount(), ignored);
 }
 
@@ -362,7 +332,7 @@ void updateWeatherSource() {
     editWeather = weather;
     if (!loggedRealWeather) {
       loggedRealWeather = true;
-      std::printf("snowglobe: weather from %s for city %s: %s %.1f C\n",
+      SNOW_LOG("snowglobe: weather from %s for city %s: %s %.1f C\n",
                   net::weatherProviderName(), cs.selectedId,
                   skyName(weather.sky), (double)weather.tempC);
     }
@@ -373,7 +343,7 @@ void updateWeatherSource() {
     static bool loggedDefaultWeather = false;
     if (!loggedDefaultWeather) {
       loggedDefaultWeather = true;
-      std::printf("snowglobe: default weather %s %.1f C\n",
+      SNOW_LOG("snowglobe: default weather %s %.1f C\n",
                   skyName(weather.sky), (double)weather.tempC);
     }
   }
@@ -712,7 +682,7 @@ void updatePerturb(float dt) {
 }
 
 void printStats() {
-  std::printf("snowglobe: model %s, season %s, time %s, %d flakes, %s snow %.2f rain %.2f cloud %.2f fog %.2f wind (%.1f, %.1f) gust %.2f, %.1f fps, 3d %d tris (%d dropped)\n",
+  SNOW_LOG("snowglobe: model %s, season %s, time %s, %d flakes, %s snow %.2f rain %.2f cloud %.2f fog %.2f wind (%.1f, %.1f) gust %.2f, %.1f fps, 3d %d tris (%d dropped)\n",
               globe.modelId(), globe.seasonName(), globe.timeSlotName(), globe.flakeCount(),
               skyName(weather.sky), fx.snowfall, fx.rainfall, fx.cloud, fx.fog,
               (double)fx.windX, (double)fx.windY, (double)fx.gust, (double)fps,
@@ -741,120 +711,120 @@ void command(const char *line) {
   float a = 0, b = 0, c = 0;
   if (std::sscanf(line, "model %31s", name) == 1) {
     if (!globe.setModelByName(name)) {
-      std::printf("snowglobe: no model '%s'; models:", name);
+      SNOW_LOG("snowglobe: no model '%s'; models:", name);
       for (int i = 0; i < modelCount(); i++) {
         const Model *m = modelAt(i);
-        if (m) std::printf(" %d %s", i, m->id());
+        if (m) SNOW_LOG(" %d %s", i, m->id());
       }
-      std::printf("\n");
+      SNOW_LOG("\n");
     } else {
       storage::setSelection("model", globe.modelId());
-      std::printf("snowglobe: model %s\n", globe.modelId());
+      SNOW_LOG("snowglobe: model %s\n", globe.modelId());
     }
   } else if (!std::strncmp(line, "model", 5) && (line[5] == 0 || line[5] == ' ')) {
-    std::printf("snowglobe: models:");
+    SNOW_LOG("snowglobe: models:");
     for (int i = 0; i < modelCount(); i++) {
       const Model *m = modelAt(i);
-      if (m) std::printf(" %d %s", i, m->id());
+      if (m) SNOW_LOG(" %d %s", i, m->id());
     }
-    std::printf(" (current %d %s)\n", globe.modelIndex(), globe.modelId());
+    SNOW_LOG(" (current %d %s)\n", globe.modelIndex(), globe.modelId());
   } else if (!std::strncmp(line, "image", 5) && (line[5] == 0 || line[5] == ' ')) {
     const Model *m = modelAt(globe.modelIndex());
     if (!m || m->imageCount() <= 0) {
-      std::printf("snowglobe: no model image\n");
+      SNOW_LOG("snowglobe: no model image\n");
     } else {
       const int count = m->imageCount();
       const char *arg = line + 5;
       while (*arg == ' ') arg++;
       int idx = m->imageIndex();
       if (!*arg) {
-        std::printf("snowglobe: image %d/%d %s\n", idx + 1, count,
+        SNOW_LOG("snowglobe: image %d/%d %s\n", idx + 1, count,
                     m->imageName());
       } else if (!std::strcmp(arg, "next") || !std::strcmp(arg, "prev")) {
         const int dir = !std::strcmp(arg, "next") ? 1 : -1;
         idx = (idx + dir + count) % count;
         m->setImage(idx);
-        std::printf("snowglobe: image %d/%d %s\n", idx + 1, count,
+        SNOW_LOG("snowglobe: image %d/%d %s\n", idx + 1, count,
                     m->imageName());
       } else if (std::sscanf(arg, "%d", &idx) == 1 && idx >= 1 &&
                  idx <= count) {
         m->setImage(idx - 1);
-        std::printf("snowglobe: image %d/%d %s\n", idx, count,
+        SNOW_LOG("snowglobe: image %d/%d %s\n", idx, count,
                     m->imageName());
       } else {
-        std::printf("snowglobe: image [next|prev|1..%d] (%d images)\n", count,
+        SNOW_LOG("snowglobe: image [next|prev|1..%d] (%d images)\n", count,
                     count);
       }
     }
   } else if (std::sscanf(line, "time %31s", name) == 1) {
     if (!globe.setTimeSlotByName(name)) {
-      std::printf("snowglobe: unknown time '%s'; times: dawn day dusk night next\n", name);
+      SNOW_LOG("snowglobe: unknown time '%s'; times: dawn day dusk night next\n", name);
     } else {
       manualTimeSlot = true;
       lastAutoTimeSlot = currentAutoTimeSlot();
-      std::printf("snowglobe: time %s (manual until auto slot changes)\n",
+      SNOW_LOG("snowglobe: time %s (manual until auto slot changes)\n",
                   globe.timeSlotName());
     }
   } else if (!std::strncmp(line, "time", 4) && (line[4] == 0 || line[4] == ' ')) {
     const int autoSlot = currentAutoTimeSlot();
     static const char *kAutoNames[] = {"dawn", "day", "dusk", "night"};
-    std::printf("snowglobe: time %s (%d/%d), auto %s%s\n", globe.timeSlotName(),
+    SNOW_LOG("snowglobe: time %s (%d/%d), auto %s%s\n", globe.timeSlotName(),
                 globe.timeSlot(), SnowGlobe::TIME_COUNT, kAutoNames[autoSlot],
                 manualTimeSlot ? " (manual)" : "");
   } else if (std::sscanf(line, "season %31s", name) == 1) {
     if (!globe.setSeasonByName(name)) {
-      std::printf("snowglobe: unknown season '%s'; seasons: spring summer autumn winter next\n",
+      SNOW_LOG("snowglobe: unknown season '%s'; seasons: spring summer autumn winter next\n",
                   name);
     } else {
-      std::printf("snowglobe: season %s\n", globe.seasonName());
+      SNOW_LOG("snowglobe: season %s\n", globe.seasonName());
     }
   } else if (!std::strncmp(line, "season", 6) && (line[6] == 0 || line[6] == ' ')) {
-    std::printf("snowglobe: season %s (%d/%d)\n", globe.seasonName(), (int)globe.season(),
+    SNOW_LOG("snowglobe: season %s (%d/%d)\n", globe.seasonName(), (int)globe.season(),
                 SnowGlobe::SEASON_COUNT);
   } else if (std::sscanf(line, "sky %31s", name) == 1) {
     Sky sky;
     if (!parseSky(name, sky)) {
-      std::printf("snowglobe: unknown sky '%s'\n", name);
+      SNOW_LOG("snowglobe: unknown sky '%s'\n", name);
     } else {
       Weather w = editWeather;
       w.sky = sky;
       w.valid = true;
       applyWeatherCommand(w, true);
-      std::printf("snowglobe: sky %s\n", skyName(sky));
+      SNOW_LOG("snowglobe: sky %s\n", skyName(sky));
     }
   } else if (std::sscanf(line, "wind %f %f", &a, &b) >= 1) {
     Weather w = editWeather;
     w.windMps = a < 0 ? 0 : a;
     if (b) w.windFromDeg = b;
-    std::printf("snowglobe: wind %.1f m/s from %.0f deg\n", (double)w.windMps, (double)w.windFromDeg);
+    SNOW_LOG("snowglobe: wind %.1f m/s from %.0f deg\n", (double)w.windMps, (double)w.windFromDeg);
     applyWeatherCommand(w, true);
   } else if (std::sscanf(line, "temp %f", &a) == 1) {
     Weather w = editWeather;
     w.tempC = a;
-    std::printf("snowglobe: temp %.1f C\n", (double)w.tempC);
+    SNOW_LOG("snowglobe: temp %.1f C\n", (double)w.tempC);
     applyWeatherCommand(w, true);
   } else if (std::sscanf(line, "hour %f %f", &a, &b) >= 1) {
     Weather w = editWeather;
     const int m = (int)(a * 60 + 0.5f + b);
     w.hour = ((m / 60) % 24 + 24) % 24;
     w.minute = ((m % 60) + 60) % 60;
-    std::printf("snowglobe: time %02d:%02d\n", w.hour, w.minute);
+    SNOW_LOG("snowglobe: time %02d:%02d\n", w.hour, w.minute);
     applyWeatherCommand(w, true);
   } else if (!std::strncmp(line, "sim", 3)) {
     Weather w = {};
     applyWeatherCommand(w, false);
-    std::printf("snowglobe: default weather\n");
+    SNOW_LOG("snowglobe: default weather\n");
   } else if (std::sscanf(line, "shake %f", &a) == 1) {
     const float str = clampf(a, 0.0f, 1.0f);
     globe.shake(str);
-    std::printf("snowglobe: shake %.2f\n", (double)str);
+    SNOW_LOG("snowglobe: shake %.2f\n", (double)str);
   } else if (!std::strncmp(line, "shake", 5)) {
     globe.shake(0.8f);
-    std::printf("snowglobe: shake 0.80\n");
+    SNOW_LOG("snowglobe: shake 0.80\n");
   } else if (!std::strncmp(line, "imu off", 7)) {
     ImuSample s = {};
     publishImu(s);
-    std::printf("snowglobe: imu off\n");
+    SNOW_LOG("snowglobe: imu off\n");
   } else if (std::sscanf(line, "imu %f %f %f", &a, &b, &c) == 3) {
     ImuSample s = {};
     s.ax = a;
@@ -862,7 +832,7 @@ void command(const char *line) {
     s.az = c;
     s.valid = true;
     publishImu(s);
-    std::printf("snowglobe: imu accel (%.2f, %.2f, %.2f) g\n", (double)a, (double)b, (double)c);
+    SNOW_LOG("snowglobe: imu accel (%.2f, %.2f, %.2f) g\n", (double)a, (double)b, (double)c);
   } else if (std::sscanf(line, "gyro %f %f %f", &a, &b, &c) == 3) {
     ImuSample s = imuLast;
     s.gx = a;  // rad/s in board frame
@@ -870,16 +840,16 @@ void command(const char *line) {
     s.gz = c;
     s.valid = true;
     publishImu(s);
-    std::printf("snowglobe: imu gyro (%.3f, %.3f, %.3f) rad/s\n", (double)a,
+    SNOW_LOG("snowglobe: imu gyro (%.3f, %.3f, %.3f) rad/s\n", (double)a,
                 (double)b, (double)c);
   } else if (!std::strncmp(line, "cam", 3)) {
     const char *arg = line + 3;
     while (*arg == ' ') arg++;
     if (!std::strcmp(arg, "reset")) {
       orbitCam.resetView();
-      std::printf("snowglobe: camera reset\n");
+      SNOW_LOG("snowglobe: camera reset\n");
     } else {
-      std::printf("snowglobe: cam yaw %.2f deg, pitch %.2f deg, calibrated %d, "
+      SNOW_LOG("snowglobe: cam yaw %.2f deg, pitch %.2f deg, calibrated %d, "
                   "stationary %d, biasYaw %.3f deg/s\n",
                   (double)orbitCam.yawDeg(), (double)orbitCam.pitchDeg(),
                   orbitCam.calibrated() ? 1 : 0,
@@ -892,59 +862,59 @@ void command(const char *line) {
     if (!*arg) {
       hud.show();
       const char *city = hud.cityName();
-      if (city[0]) std::printf("snowglobe: hud on, city %s\n", city);
-      else std::printf("snowglobe: hud on\n");
+      if (city[0]) SNOW_LOG("snowglobe: hud on, city %s\n", city);
+      else SNOW_LOG("snowglobe: hud on\n");
     } else if (!std::strcmp(arg, "off")) {
       hud.hide();
-      std::printf("snowglobe: hud off\n");
+      SNOW_LOG("snowglobe: hud off\n");
     } else if (!std::strcmp(arg, "next") || !std::strcmp(arg, "prev")) {
       hud.nextCity(!std::strcmp(arg, "next") ? 1 : -1);
       const char *city = hud.cityName();
-      if (city[0]) std::printf("snowglobe: hud city %s\n", city);
-      else std::printf("snowglobe: hud has no city (weather feature off)\n");
+      if (city[0]) SNOW_LOG("snowglobe: hud city %s\n", city);
+      else SNOW_LOG("snowglobe: hud has no city (weather feature off)\n");
     } else if (std::sscanf(arg, "city %31s", name) == 1) {
       if (!hud.setCityByName(name)) {
 #if CONFIG_SNOWGLOBE_FEATURE_WEATHER
-        std::printf("snowglobe: no city '%s'; cities: BEIJING SHANGHAI CHENGDU HARBIN\n",
+        SNOW_LOG("snowglobe: no city '%s'; cities: BEIJING SHANGHAI CHENGDU HARBIN\n",
                     name);
 #else
-        std::printf("snowglobe: no city '%s' (weather feature off)\n", name);
+        SNOW_LOG("snowglobe: no city '%s' (weather feature off)\n", name);
 #endif
       } else {
-        std::printf("snowglobe: hud city %s\n", hud.cityName());
+        SNOW_LOG("snowglobe: hud city %s\n", hud.cityName());
       }
     } else {
-      std::printf("snowglobe: hud [off|next|prev|city NAME]\n");
+      SNOW_LOG("snowglobe: hud [off|next|prev|city NAME]\n");
     }
   } else if (!std::strncmp(line, "play", 4) && (line[4] == 0 || line[4] == ' ')) {
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
     textPlay();
-    std::printf("snowglobe: text overlay play (%d lines)\n", textScene.lineCount());
+    SNOW_LOG("snowglobe: text overlay play (%d lines)\n", textScene.lineCount());
 #else
-    std::printf("snowglobe: text mode disabled\n");
+    SNOW_LOG("snowglobe: text mode disabled\n");
 #endif
   } else if (!std::strncmp(line, "text", 4) && (line[4] == 0 || line[4] == ' ')) {
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
     const char *arg = line + 4;
     while (*arg == ' ') arg++;
     if (!*arg || !std::strcmp(arg, "status")) {
-      std::printf("snowglobe: text %s, line %d/%d\n",
+      SNOW_LOG("snowglobe: text %s, line %d/%d\n",
                   textScene.playing() ? "playing" : "idle",
                   textScene.currentLine() + 1, textScene.lineCount());
     } else if (!std::strcmp(arg, "play") || !std::strcmp(arg, "start")) {
       textPlay();
-      std::printf("snowglobe: text play\n");
+      SNOW_LOG("snowglobe: text play\n");
     } else if (!std::strcmp(arg, "stop")) {
       textStop();
-      std::printf("snowglobe: text stop\n");
+      SNOW_LOG("snowglobe: text stop\n");
     } else if (!std::strcmp(arg, "reload")) {
       textScene.reload();
-      std::printf("snowglobe: text reloaded (%d lines)\n", textScene.lineCount());
+      SNOW_LOG("snowglobe: text reloaded (%d lines)\n", textScene.lineCount());
     } else {
-      std::printf("snowglobe: text [play|stop|reload|status]\n");
+      SNOW_LOG("snowglobe: text [play|stop|reload|status]\n");
     }
 #else
-    std::printf("snowglobe: text mode disabled\n");
+    SNOW_LOG("snowglobe: text mode disabled\n");
 #endif
   } else if (!std::strncmp(line, "timed", 5) && (line[5] == 0 || line[5] == ' ')) {
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
@@ -955,40 +925,40 @@ void command(const char *line) {
     if (!std::strcmp(arg, "on")) {
       tc.enabled = true;
       timedText().set(tc);
-      std::printf("snowglobe: timed text on (%d scheduled times, %u s)\n",
+      SNOW_LOG("snowglobe: timed text on (%d scheduled times, %u s)\n",
                   tc.count, (unsigned)tc.durationSec);
     } else if (!std::strcmp(arg, "off")) {
       tc.enabled = false;
       timedText().set(tc);
-      std::printf("snowglobe: timed text off\n");
+      SNOW_LOG("snowglobe: timed text off\n");
     } else if (!std::strcmp(arg, "show")) {
       timedText().triggerNext();
       char banner[TIMED_TEXT_MAX_BYTES] = {};
       float elapsed = 0.0f, duration = 0.0f;
       timedText().activeBanner(banner, sizeof(banner), elapsed, duration);
-      std::printf("snowglobe: timed text show '%s'\n", banner);
+      SNOW_LOG("snowglobe: timed text show '%s'\n", banner);
     } else {
-      std::printf("snowglobe: timed %s, %d scheduled times, %u s each\n",
+      SNOW_LOG("snowglobe: timed %s, %d scheduled times, %u s each\n",
                   tc.enabled ? "on" : "off", tc.count,
                   (unsigned)tc.durationSec);
     }
 #else
-    std::printf("snowglobe: timed text mode disabled\n");
+    SNOW_LOG("snowglobe: timed text mode disabled\n");
 #endif
   } else if (!std::strncmp(line, "dog", 3) && (line[3] == 0 || line[3] == ' ')) {
     const char *arg = line + 3;
     while (*arg == ' ') arg++;
     const Model *m = globe.activeModel();
     if (!*arg) {
-      std::printf("snowglobe: model %s actions:", globe.modelId());
+      SNOW_LOG("snowglobe: model %s actions:", globe.modelId());
       if (m) {
-        for (int i = 0; i < m->actionCount(); i++) std::printf(" %s", m->actionName(i));
+        for (int i = 0; i < m->actionCount(); i++) SNOW_LOG(" %s", m->actionName(i));
       }
-      std::printf("\n");
+      SNOW_LOG("\n");
     } else if (!std::strcmp(arg, "mood")) {
-      std::printf("snowglobe: dog mood %s\n", m ? m->moodName() : "--");
+      SNOW_LOG("snowglobe: dog mood %s\n", m ? m->moodName() : "--");
     } else if (!std::strcmp(arg, "status")) {
-      std::printf("snowglobe: dog mood=%s behavior=%s posture=%s location=%s action=%s\n",
+      SNOW_LOG("snowglobe: dog mood=%s behavior=%s posture=%s location=%s action=%s\n",
                   m ? m->moodName() : "--", m ? m->behaviorName() : "--",
                   m ? m->postureName() : "--", m ? m->locationName() : "--",
                   m ? m->currentAction() : "--");
@@ -997,17 +967,17 @@ void command(const char *line) {
       while (*v == ' ') v++;
       if (!*v || !std::strcmp(v, "wake")) {
         sendModelVoice(ModelGesture::VoiceWake, 0.9f, "");
-        std::printf("snowglobe: dog voice wake\n");
+        SNOW_LOG("snowglobe: dog voice wake\n");
       } else if (!std::strcmp(v, "stop")) {
         sendModelVoice(ModelGesture::VoiceCommand, 0.9f, "none");
-        std::printf("snowglobe: dog voice stop\n");
+        SNOW_LOG("snowglobe: dog voice stop\n");
       } else {
         sendModelVoice(ModelGesture::VoiceCommand, 0.9f, v);
-        std::printf("snowglobe: dog voice command '%s'\n", v);
+        SNOW_LOG("snowglobe: dog voice command '%s'\n", v);
       }
     } else if (!std::strcmp(arg, "double")) {
       sendModelInput(ModelGesture::KeyDouble, 0.9f);
-      std::printf("snowglobe: dog double press (play)\n");
+      SNOW_LOG("snowglobe: dog double press (play)\n");
     } else if (!std::strncmp(arg, "gesture", 7) && (arg[7] == 0 || arg[7] == ' ')) {
       const char *g = arg + 7;
       while (*g == ' ') g++;
@@ -1025,19 +995,19 @@ void command(const char *line) {
       else ok = false;
       if (ok) {
         sendModelInput(mg, 0.8f);
-        std::printf("snowglobe: dog gesture %s\n", g);
+        SNOW_LOG("snowglobe: dog gesture %s\n", g);
       } else {
-        std::printf("snowglobe: unknown gesture '%s'\n", g);
+        SNOW_LOG("snowglobe: unknown gesture '%s'\n", g);
       }
     } else if (!dogAction(arg)) {
-      std::printf("snowglobe: model %s has no action '%s'\n", globe.modelId(), arg);
+      SNOW_LOG("snowglobe: model %s has no action '%s'\n", globe.modelId(), arg);
     } else {
-      std::printf("snowglobe: dog action %s\n", arg);
+      SNOW_LOG("snowglobe: dog action %s\n", arg);
     }
   } else if (!std::strncmp(line, "stats", 5)) {
     printStats();
   } else if (!std::strncmp(line, "help", 4)) {
-    std::printf(
+    SNOW_LOG(
         "snowglobe commands: model [NAME] | image [next|prev|N] | time [dawn|day|dusk|night|next] |\n"
         "                   season [spring|summer|autumn|winter|next] | sky NAME |\n"
         "                   wind MPS DEG | temp C | hour H [M] | sim | shake [0..1] |\n"
@@ -1047,7 +1017,7 @@ void command(const char *line) {
         "                   timed [on|off|show] | dog [ACTION|mood|status|double|gesture NAME|voice [wake|ACTION]]\n"
         "keys: hidden: long 0.8s=HUD on (short no-op); HUD: short=city, 3s=IMU cal\n");
   } else {
-    std::printf("snowglobe: unknown command: %s\n", line);
+    SNOW_LOG("snowglobe: unknown command: %s\n", line);
   }
 }
 
@@ -1136,7 +1106,7 @@ const char *activeModelImageName(int index) {
 }
 
 void setup(int width, int height) {
-  if (LOG_SECONDS > 0.0f) std::printf("snowglobe: init %dx%d\n", width, height);
+  if (LOG_SECONDS > 0.0f) SNOW_LOG("snowglobe: init %dx%d\n", width, height);
 
   // Orbit camera mounting follows the Kconfig IMU orientation. The IMU device
   // layer applies R's inverse (sample = -R * raw), so the angular-rate frame
@@ -1164,7 +1134,7 @@ void setup(int width, int height) {
   ready = earthReady;
   hooks.command = command;
   hooks.netBusy = netBusy;
-  std::printf("earth: mode %s (%dx%d)\n", earthReady ? "ready" : "init failed", width, height);
+  SNOW_LOG("earth: mode %s (%dx%d)\n", earthReady ? "ready" : "init failed", width, height);
   return;
 #endif
 
@@ -1173,7 +1143,7 @@ void setup(int width, int height) {
   // fallback if the manifest is missing.
   rescanModels();
   if (!globe.init(width, height)) {
-    std::printf("snowglobe: init failed (memory)\n");
+    SNOW_LOG("snowglobe: init failed (memory)\n");
     return;
   }
   // Boot model: selection saved in littlefs wins, else the Kconfig default,
@@ -1191,7 +1161,7 @@ void setup(int width, int height) {
       storage::setSelection("model", globe.modelId());
     }
     lastStorageRev = storage::revision();
-    std::printf("snowglobe: boot model %s (%d model(s) available)\n",
+    SNOW_LOG("snowglobe: boot model %s (%d model(s) available)\n",
                 globe.modelId(), globe.modelCount());
   }
   hudReady = hud.init(width, height);
@@ -1242,19 +1212,19 @@ void setup(int width, int height) {
   lastAutoTimeSlot = kTestCities[0].slot;
 #endif
   globe.setSeason((int)kTestSeason, true);
-  std::printf("snowglobe: TEST MODE enabled (%d demo cities, season %s)\n",
+  SNOW_LOG("snowglobe: TEST MODE enabled (%d demo cities, season %s)\n",
               kTestCityCount, globe.seasonName());
 #else
 #if CONFIG_SNOWGLOBE_FEATURE_PROVISION
   if (!provReady) {
-    std::printf("snowglobe: provisioning scene init failed, skipping to main\n");
+    SNOW_LOG("snowglobe: provisioning scene init failed, skipping to main\n");
   } else if (savedCreds) {
-    std::printf("snowglobe: saved Wi-Fi found, white 'Connecting...' screen\n");
+    SNOW_LOG("snowglobe: saved Wi-Fi found, white 'Connecting...' screen\n");
   } else {
-    std::printf("snowglobe: provisioning screen ready (white URL page)\n");
+    SNOW_LOG("snowglobe: provisioning screen ready (white URL page)\n");
   }
 #else
-  std::printf("snowglobe: provisioning disabled (no Weather/Time), booting main\n");
+  SNOW_LOG("snowglobe: provisioning disabled (no Weather/Time), booting main\n");
 #endif
 #endif
   ready = true;
@@ -1296,9 +1266,9 @@ void applyPendingSelect() {
     case ResourceKind::Model: {
       if (globe.setModelByName(req.id)) {
         storage::setSelection("model", globe.modelId());
-        std::printf("snowglobe: model -> %s\n", globe.modelId());
+        SNOW_LOG("snowglobe: model -> %s\n", globe.modelId());
       } else {
-        std::printf("snowglobe: model '%s' not available\n", req.id);
+        SNOW_LOG("snowglobe: model '%s' not available\n", req.id);
       }
       break;
     }
@@ -1317,7 +1287,7 @@ void applyPendingSelect() {
         for (int i = 0; i < m->imageCount(); i++) {
           if (!std::strcmp(m->imageNameAt(i), req.id)) {
             m->setImage(i);
-            std::printf("snowglobe: standee image %d/%d %s\n", i + 1,
+            SNOW_LOG("snowglobe: standee image %d/%d %s\n", i + 1,
                         m->imageCount(), m->imageName());
             break;
           }
@@ -1330,7 +1300,7 @@ void applyPendingSelect() {
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
       if (textReady) textScene.stop();
       text::clearSaved();  // drop NVS override, bumps revision -> TextScene reloads
-      std::printf("snowglobe: text resource -> %s\n", req.id);
+      SNOW_LOG("snowglobe: text resource -> %s\n", req.id);
 #endif
       break;
     }
@@ -1339,7 +1309,7 @@ void applyPendingSelect() {
 #if CONFIG_SNOWGLOBE_FEATURE_TIMED_TEXT
       timedText().reloadFromResource();
 #endif
-      std::printf("snowglobe: timed_text resource -> %s\n", req.id);
+      SNOW_LOG("snowglobe: timed_text resource -> %s\n", req.id);
       break;
     }
   }
@@ -1362,7 +1332,7 @@ void applyStorageChanges() {
     }
     if (ok) {
       storage::setSelection("model", globe.modelId());
-      std::printf("snowglobe: model -> %s (manifest change)\n", globe.modelId());
+      SNOW_LOG("snowglobe: model -> %s (manifest change)\n", globe.modelId());
     }
   }
   const Model *m = modelAt(globe.modelIndex());
@@ -1398,7 +1368,7 @@ void update(const Frame &frame) {
                  std::fabs(volts - lastLoggedVolts) >= 0.05f)) {
         lastLoggedVolts = volts;
         const int pct = batteryPercent(volts);
-        std::printf("snowglobe: battery %.2f V (%d%%)%s\n", (double)volts, pct,
+        SNOW_LOG("snowglobe: battery %.2f V (%d%%)%s\n", (double)volts, pct,
                     pct <= 15 ? " [LOW]" : "");
       }
     }
@@ -1414,7 +1384,7 @@ void update(const Frame &frame) {
     const bool calBefore = orbitCam.calibrated();
     orbitCam.update(dt, g, a, hasImu);
     if (!calBefore && orbitCam.calibrated()) {
-      std::printf("snowglobe: IMU gyro calibrated (boot bias yaw %.3f deg/s)\n",
+      SNOW_LOG("snowglobe: IMU gyro calibrated (boot bias yaw %.3f deg/s)\n",
                   (double)orbitCam.biasYawDps());
     }
     globe.setCameraOrbit(orbitCam.yawRad(), orbitCam.pitchRad());
@@ -1433,10 +1403,10 @@ void update(const Frame &frame) {
     if (net::takeConnectedEvent()) {
       net::takeProvisionEvent();
       scene = Scene::Main;
-      std::printf("snowglobe: station connected -> main scene\n");
+      SNOW_LOG("snowglobe: station connected -> main scene\n");
     } else if (net::takeProvisionEvent()) {
       scene = Scene::Provisioning;
-      std::printf("snowglobe: saved Wi-Fi failed -> provisioning screen\n");
+      SNOW_LOG("snowglobe: saved Wi-Fi failed -> provisioning screen\n");
       return;
     } else {
       return;
@@ -1445,14 +1415,14 @@ void update(const Frame &frame) {
     net::takeProvisionEvent();
     if (net::takeConnectedEvent()) {
       scene = Scene::Main;
-      std::printf("snowglobe: station connected -> main scene\n");
+      SNOW_LOG("snowglobe: station connected -> main scene\n");
     } else {
       return;
     }
   } else if (net::takeReprovisionEvent()) {
     scene = Scene::Provisioning;
     net::takeProvisionEvent();
-    std::printf("snowglobe: reprovision requested -> provisioning screen\n");
+    SNOW_LOG("snowglobe: reprovision requested -> provisioning screen\n");
     return;
   }
 #endif
@@ -1478,18 +1448,18 @@ void update(const Frame &frame) {
       if (frame.keys & KEY_SHORT) {
         earth.toggleAutoRotate();
         earth.noteActivity();
-        std::printf("earth: auto-rotate %s (short press)\n",
+        SNOW_LOG("earth: auto-rotate %s (short press)\n",
                     earth.autoRotate() ? "on" : "off");
       }
       if (frame.keys & KEY_LONG) {
         earth.toggleOverlay();
         earth.noteActivity();
-        std::printf("earth: overlay %s (long press)\n",
+        SNOW_LOG("earth: overlay %s (long press)\n",
                     earth.overlayVisible() ? "on" : "off");
       }
     } else if (earth.overlayVisible()) {
       earth.hideOverlay();
-      std::printf("earth: overlay hidden (hold >5s, picked up)\n");
+      SNOW_LOG("earth: overlay hidden (hold >5s, picked up)\n");
     }
     earth.update(dt);
   }
@@ -1514,7 +1484,7 @@ void update(const Frame &frame) {
     if (!hud.visible() && !holdSuppressHud) {
       hud.show();
       hudOpenedOnHold = true;
-      std::printf("snowglobe: hud on (long press)\n");
+      SNOW_LOG("snowglobe: hud on (long press)\n");
     }
   }
   if (frame.keys & KEY_SHORT) {
@@ -1523,10 +1493,10 @@ void update(const Frame &frame) {
       // Weather feature on (normal or test mode): cycle the city/demo slot.
       hud.nextCity(1);
 #if CONFIG_SNOWGLOBE_TEST_MODE
-      std::printf("snowglobe: test city %d %s (short press)\n",
+      SNOW_LOG("snowglobe: test city %d %s (short press)\n",
                   hud.cityIndex() + 1, hud.cityName());
 #else
-      std::printf("snowglobe: hud city %s (short press)\n", hud.cityName());
+      SNOW_LOG("snowglobe: hud city %s (short press)\n", hud.cityName());
 #endif
 #endif
       hud.noteActivity();
@@ -1539,10 +1509,10 @@ void update(const Frame &frame) {
       lastDogKeyT = simClock;
       if (dbl) {
         sendModelInput(ModelGesture::KeyDouble, 0.9f);
-        std::printf("snowglobe: dog play (double press)\n");
+        SNOW_LOG("snowglobe: dog play (double press)\n");
       } else {
         sendModelInput(ModelGesture::Key, 1.0f);
-        std::printf("snowglobe: dog call (short press)\n");
+        SNOW_LOG("snowglobe: dog call (short press)\n");
       }
 #endif
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT
@@ -1551,7 +1521,7 @@ void update(const Frame &frame) {
       // the 3D scene (one line at a time). Disable with
       // CONFIG_SNOWGLOBE_TEXT_CLICK_PLAY=n to keep the press for the gallery.
       textScene.start();
-      std::printf("snowglobe: text overlay play (short press, %d lines)\n",
+      SNOW_LOG("snowglobe: text overlay play (short press, %d lines)\n",
                   textScene.lineCount());
 #endif
     } else {
@@ -1560,7 +1530,7 @@ void update(const Frame &frame) {
       if (m && m->imageCount() > 1) {
         const int next = (m->imageIndex() + 1) % m->imageCount();
         m->setImage(next);
-        std::printf("snowglobe: image %d/%d %s (short press)\n", next + 1,
+        SNOW_LOG("snowglobe: image %d/%d %s (short press)\n", next + 1,
                     m->imageCount(), m->imageName());
       }
     }
@@ -1569,18 +1539,18 @@ void update(const Frame &frame) {
     if (hud.visible() && !hudOpenedOnHold) {
       orbitCam.recalibrate();
       hud.noteActivity();
-      std::printf("snowglobe: IMU recalibrating + view zero (hold 3s)\n");
+      SNOW_LOG("snowglobe: IMU recalibrating + view zero (hold 3s)\n");
     }
   }
   if (holdSuppressHud) {
     if (hud.visible()) {
       hud.hide();
       hudOpenedOnHold = false;
-      std::printf("snowglobe: hud off (hold >5s, picked up)\n");
+      SNOW_LOG("snowglobe: hud off (hold >5s, picked up)\n");
     }
   } else if (hud.tick(dt)) {
     hudOpenedOnHold = false;
-    std::printf("snowglobe: hud off (auto close)\n");
+    SNOW_LOG("snowglobe: hud off (auto close)\n");
   }
 
 #if CONFIG_SNOWGLOBE_TEST_MODE
@@ -1624,7 +1594,7 @@ void update(const Frame &frame) {
       manualTimeSlot = false;
     }
     globe.setTimeSlot(autoSlot, false);
-    std::printf("snowglobe: time %s (auto)\n", globe.timeSlotName());
+    SNOW_LOG("snowglobe: time %s (auto)\n", globe.timeSlotName());
   }
 
   if (hudReady) {
@@ -1687,18 +1657,17 @@ void draw(g2::Graphics2D &g, int y, int rows, int core) {
 #endif
   if (scene == Scene::Main) {
     globe.draw(g, y, rows, core);
-#if defined(CONFIG_SNOWGLOBE_DOG_BUBBLE) && CONFIG_SNOWGLOBE_DOG_BUBBLE
     {
       const Model *m = globe.activeModel();
       ModelBubble b;
-      if (m && m->bubble(b) && b.valid) {
+      const BubbleDrawFn drawBubble = bubbleDrawer();
+      if (m && drawBubble && m->bubble(b) && b.valid) {
         float sx = 0.0f, sy = 0.0f;
         if (globe.projectToScreen(b.anchor, sx, sy)) {
-          DogBubble::draw(g, y, rows, sx, sy, b);
+          drawBubble(g, y, rows, sx, sy, b);
         }
       }
     }
-#endif
     if (hudReady) hud.draw(g, y, rows);
     // Text script is a 2D floating overlay drawn directly on the 3D scene.
 #if CONFIG_SNOWGLOBE_FEATURE_TEXT

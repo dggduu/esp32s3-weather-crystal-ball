@@ -179,81 +179,6 @@ void haloSpanShader(const g3::SpanShaderContext &, g3::SpanArgs &a) {
   }
 }
 
-// Surface veil pass: additive atmospheric haze over the globe itself.
-//
-// For each pixel inside the silhouette the view-space normal of the sphere is
-//   n = (sx, sy, sqrt(1 - sx^2 - sy^2))
-// where (sx, sy) are screen coordinates normalised by the silhouette radius
-// (sy points up). The sunlit factor uses the same soft terminator as the
-// surface / cloud vertex shaders, so the haze disappears on the night side and
-// the city lights stay clear. Haze density grows towards the limb (nz -> 0),
-// which softens the surface and blends the edge into the outer halo.
-//
-// RGB565 fast path: pure integer (Q14 factors, integer isqrt, smoothstep LUT).
-void veilSpanShader(const g3::SpanShaderContext &, g3::SpanArgs &a) {
-  if (a.n <= 0) return;
-  const detail::AtmosphereVeilUniforms &u = *static_cast<const detail::AtmosphereVeilUniforms *>(a.user);
-  const float invR = 1.0f / u.radius;
-  const float py = -(static_cast<float>(a.screenY) + 0.5f - u.cy) * invR;
-
-  if (a.format == g2::PixelFormat::RGB565 || a.format == g2::PixelFormat::RGB565_SWAPPED) {
-    const bool sw = a.format == g2::PixelFormat::RGB565_SWAPPED;
-    uint16_t *row = static_cast<uint16_t *>(a.row) + a.x;
-    const int32_t pyQ8 = -(((static_cast<int32_t>(a.screenY) << 8) + 128) - u.cyQ8);
-    const int32_t pyQ14 = mulQ(pyQ8, u.invRadiusQ22, 16);
-    int32_t pxQ8 = ((static_cast<int32_t>(a.screenX) << 8) + 128) - u.cxQ8;
-    constexpr int64_t kOneQ28 = 1ll << 28;
-
-    for (int i = 0; i < a.n; ++i, pxQ8 += 256) {
-      const int32_t pxQ14 = mulQ(pxQ8, u.invRadiusQ22, 16);  // normalised coord
-      // rho^2 in Q28: raw Q14*Q14 product (no shift), 1.0 == 1 << 28.
-      const int64_t rho2Q28 =
-          static_cast<int64_t>(pxQ14) * pxQ14 + static_cast<int64_t>(pyQ14) * pyQ14;
-      if (rho2Q28 >= kOneQ28) continue;
-      const int32_t nzQ14 =
-          static_cast<int32_t>(isqrt32(static_cast<uint32_t>(kOneQ28 - rho2Q28)));  // sqrt(Q28) -> Q14
-      const int32_t ndlQ14 = mulQ(pxQ14, u.sunXQ14, 14) + mulQ(pyQ14, u.sunYQ14, 14) +
-                             mulQ(nzQ14, u.sunZQ14, 14);
-      // Same -0.22..0.25 soft terminator as the surface shaders.
-      int32_t dayQ14 = mulQ(ndlQ14 + 3604, 34858, 14);
-      if (dayQ14 <= 0) continue;
-      if (dayQ14 > kQ14) dayQ14 = kQ14;
-      dayQ14 = smooth01Q14(dayQ14 >> 6);
-
-      const int32_t tQ14 = kQ14 - nzQ14;        // 0 at disc centre, 1 at limb
-      const int32_t limb = mulQ(tQ14, tQ14, 14);
-      const int32_t dens = mulQ(
-          u.baseQ14 + mulQ(u.strengthQ14, mulQ(limb, 9830 + mulQ(6554, limb, 14), 14), 14),
-          dayQ14, 14);
-      const int32_t colR = (95 * dens) >> 14;
-      const int32_t colG = (148 * dens) >> 14;
-      const int32_t colB = (235 * dens) >> 14;
-      uint16_t cell = row[i];
-      if (sw) cell = g2::bswap16(cell);
-      addRgb565i(cell, colR, colG, colB);
-      if (sw) cell = g2::bswap16(cell);
-      row[i] = cell;
-    }
-    (void)invR;
-    (void)py;
-    return;
-  }
-
-  for (int i = 0; i < a.n; ++i) {
-    const float px = (static_cast<float>(a.screenX + i) + 0.5f - u.cx) * invR;
-    const float rho2 = px * px + py * py;
-    if (rho2 >= 1.0f) continue;
-    const float nz = std::sqrt(1.0f - rho2);
-    const float ndl = px * u.sunX + py * u.sunY + nz * u.sunZ;
-    const float day = (0.22f + ndl) / 0.47f;  // same -0.22..0.25 soft terminator
-    if (day <= 0.0f) continue;
-    const float t = 1.0f - nz;
-    const float limb = t * t;
-    const float dens = (u.base + u.strength * limb * (0.60f + 0.40f * limb)) * day;
-    addGeneric(a, i, 95.0f * dens, 148.0f * dens, 235.0f * dens);
-  }
-}
-
 }  // namespace
 
 AtmosphereEffect::AtmosphereEffect() = default;
@@ -277,11 +202,6 @@ void AtmosphereEffect::init(int screenWidth, int screenHeight) {
   haloShader_.user = &haloUniforms_;
   haloShader_.flags = 0;
 
-  veilShader_.vertex = nullptr;
-  veilShader_.span = &veilSpanShader;
-  veilShader_.user = &veilUniforms_;
-  veilShader_.flags = 0;
-
   auto makeMaterial = [](const g3::Shader *shader) {
     g3::Material m{};
     m.diffuse = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -293,7 +213,6 @@ void AtmosphereEffect::init(int screenWidth, int screenHeight) {
     return m;
   };
   haloMaterial_ = makeMaterial(&haloShader_);
-  veilMaterial_ = makeMaterial(&veilShader_);
 
   primitive_ = {};
   primitive_.type = g3::PrimitiveType::TRIANGLES;

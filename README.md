@@ -13,6 +13,7 @@
 | 目录 | 说明 |
 | --- | --- |
 | `weather-crystal-ball/` | 主固件：雪景球、天气时钟、网页管理、Earth 模式 |
+| `standee-maker/` | 独立网页应用（JS 库 + 离线 PWA）：在手机/电脑浏览器本地把图片转换为立牌 `.sst` 资源 |
 | `board-selftest/` | 硬件自检固件：屏幕、无线、传感器、音频、触摸与电池 |
 | `touchkey-tune/` | 触摸按键调试工具：实时波形、阈值调参、干扰测试 |
 
@@ -32,7 +33,22 @@
 | `house` | 雪屋，默认场景 |
 | `tree` | 四季树，随季节变化 |
 | `dog` | 动作小狗，配套网页动作面板 |
-| `standee` | 由图片生成的 Q 版立牌 |
+| `standee` | 由图片生成的 Q 版立牌（用 `standee-maker/` 网页应用转换图片） |
+
+### 立牌图片转换（standee-maker）
+
+`standee-maker/` 是独立于固件的 JS 库 + 可离线 PWA 网页应用，转换全部在手机/电脑浏览器内完成：
+
+- 选择 PNG/JPG/WebP → 抠白底、裁剪缩放、ARGB4444 贴图、轮廓拉伸侧壁 → 生成 `.sst`（256 贴图约 142 KB），
+  结果与 `weather-crystal-ball/tools/img2standee.py` 逐字节一致。
+- 下载 `.sst` 后在设备网页“模型与文件 → 立牌模型资源”上传；或在 HTTP/localhost 打开页面时直接填写设备地址
+  （默认 `http://192.168.7.1`）一键上传并切换立牌。
+- 在线版：<https://dggduu.github.io/esp32s3-weather-crystal-ball/>（GitHub Pages 自动部署，
+  在仓库 Settings → Pages 里把 Source 设为 GitHub Actions 即可启用；只发布 `standee-maker/` 目录）。
+  打开后可“添加到主屏幕”，Service Worker 缓存应用外壳，连接设备热点（无外网）时同样可用；
+  也可把该目录复制到任意 HTTPS 静态站点自托管。
+
+详细用法与 JS 库 API 见 `standee-maker/README.md`。
 
 ## Earth 模式
 
@@ -108,6 +124,7 @@ weather-crystal-ball/data/modes/earth/earth/
 
 ## 相关文档
 
+- 立牌转换网页应用 / JS 库：`standee-maker/README.md`
 - 主固件 Earth 模式：`weather-crystal-ball/main/modes/earth/README.md`
 - 硬件自检：`board-selftest/README.md`
 - 触摸调参：`touchkey-tune/README.md`

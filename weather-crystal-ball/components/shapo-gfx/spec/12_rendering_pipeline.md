@@ -54,7 +54,8 @@ merged into the active list, triangles that have been passed are removed, and th
        reach the list in layer order, so one from another layer is the one added
        later and therefore in front; inside a layer without depth the later span
        wins for the same reason; otherwise the NDC depths of the two records' depth
-       planes are compared at the pixel at the center of the overlapping interval;
+       planes are compared at the pixel at the center of the overlapping interval
+       (at both of its ends with [`SHAPOGFX3D_INTERSECT`](#intersecting-surfaces-shapogfx3d_intersect));
        where they are equal, the primitive with the farther sort key is seen, or of
        equal keys the one added earlier.
        The overlapping part of the farther span is removed; cutting a span only
@@ -107,6 +108,17 @@ first clips a triangle or a line that reaches beyond the guard band of the
 space, where every stored attribute is linear, so far-off vertices cost a few
 extra records but no accuracy.
 
+The float setup of a triangle (`Graphics3D::setupTriangle()`) computes the record in place in
+the triangle buffer. It is one template over the kind of vertex it reads: those of the vertex
+stage, or those of a piece the clipping made. Lines, points and the fixed-point build prepare
+a header and planes on the stack and hand them to `storePrimitive()`, which writes the same
+records. The slope of an edge is a function of its two end points only, taken in the order of
+their rows, so two triangles that share the edge get the same slope bit for bit and leave no
+gap; any replacement of the division (the `divf` hook, see
+[Architecture layer](02_architecture_layer.md#target-detection-and-the-3d-hooks)) has to
+return equal quotients for equal operands. A smooth triangle whose color gradients do not fit
+the record (a sliver) is stored flat, in the color of its first vertex.
+
 Per-pixel processing is integer only. The inner loop is specialized for each
 combination of blend mode (3) x texture format (none + 5) x flat (all three vertex
 colors equal) x output format (3), selected through a table indexed by the
@@ -119,7 +131,11 @@ Both are kept out of line, and the kernels are not placed with
 requirement. Output pixels are written through the format's cursor, so RGB444
 targets may start at odd x positions.
 
-Vertex colors are always interpolated affinely. The interpolation of texture
+Vertex colors are always interpolated affinely. An opaque, untextured, smoothly
+shaded span into RGB565_SWAPPED or RGB565 in which no channel changes by more than 2 of
+255 per pixel is written in blocks of 4 pixels of one color (the `n mod 4` pixels left
+over come first), at most one step of a channel away from the color of the pixel itself;
+in a steeper one every pixel is computed. The interpolation of texture
 coordinates is selected with `SHAPOGFX3D_CORRECT_PERSPECTIVE` (default 1):
 
 - **0**: affine everywhere.
@@ -131,8 +147,10 @@ coordinates is selected with `SHAPOGFX3D_CORRECT_PERSPECTIVE` (default 1):
   division), and a division is one normalized 32-bit division giving a 16-bit
   reciprocal of `1/w` plus two 32x16-bit multiplications (`arch::mulShiftU16`;
   two 16x16 -> 32-bit products each on a Cortex-M0+, which has no 64-bit
-  multiply) for `u` and `v`. Per drawn textured span: two such divisions and two 32-bit divisions
-  by the span length; costs 12 bytes per textured record. Along a scanline, a
+  multiply) for `u` and `v`. The slope over a span of `n` pixels follows from the end values
+  without a division by its length: with `k = n - 1` and `'` for the step per pixel,
+  `(u_k - u_0) / k = (uw' - u_0 iw') / (iw + k iw')`. Per drawn textured span: two such
+  divisions, or one where `1/w` changes by less than 1/2^14 over the span; costs 12 bytes per textured record. Along a scanline, a
   horizontal surface seen by a camera without roll has constant depth, so this level
   renders such surfaces without distortion; surfaces whose depth varies along the
   scanline keep affine distortion inside each span, while span end pixels (and
@@ -148,7 +166,7 @@ are addressed by the SIO interpolator `interp0`:
 lane 0 maps `u` to the byte offset in the row, lane 1 maps `v` to the row offset,
 and one `POP_FULL` per pixel yields the texel address and steps both coordinates.
 Other textures use the software walker. Opaque, untextured, smoothly shaded spans
-into RGB565_SWAPPED or RGB565 take their red and green from `interp1` (`arch::GouraudRG`): lanes 0
+into RGB565_SWAPPED or RGB565 that are not written in blocks take their red and green from `interp1` (`arch::GouraudRG`): lanes 0
 and 1 step r and g (8.16) with `ADD_RAW`, and their shifted and masked values
 (`(r >> 8) & 0xF800`, `(g >> 13) & 0x07E0`) sum to the red and green of the pixel in
 the `FULL` result; blue is stepped in software. Both paths give the same pixels as
@@ -169,6 +187,30 @@ span lost in the fog becomes a fill of the fog color (opaque) or a blend of it. 
 colors of an untextured or additive span are blended (or faded) before the
 rasterizer draws it, piece by piece, so no second pass follows; a textured span and a
 span shader's are drawn, then the fog is blended over their pixels.
+
+## Intersecting surfaces (`SHAPOGFX3D_INTERSECT`)
+
+With 0 (the default) two overlapping spans are never split against each other: the
+one that is nearer at the center of the overlap is seen in all of it, so the line where
+two surfaces pass through each other is jagged, with steps as long as the overlaps.
+
+With 1, two spans of one layer with depth are compared at the first and at the last
+pixel of their overlap. Depth is linear in x, so they cross at most once, and they do
+if the two differences have opposite signs. The place follows from the differences by
+one 32-bit division; it is the first pixel at which the order has changed. Each side of
+it is then resolved like an overlap of its own, the farther span being cut there.
+
+- Opaque spans are cut this way against each other, and a translucent span against the
+  row's final opaque spans. Translucent spans are not cut against each other: they are
+  composited in list order.
+- Both differences must exceed a threshold (64 units of the 8.24 depth, 4 units of the
+  1.15 depth of `SHAPOGFX3D_DEPTH_BITS=16`), a few times the rounding of a depth plane.
+  Otherwise the spans count as coplanar, and the sign of the sum of the differences, which
+  is that at the center, decides about the whole overlap, with the rule for equal depths
+  above.
+- Layers, and the order inside a layer without depth, are not affected.
+- Records and spans keep their size. A crossing adds up to two spans to the row; if the
+  pool is full, pieces are dropped like other spans (`Stats::spanDropped`).
 
 ## Depth output (`SHAPOGFX3D_DEPTH_OUTPUT`)
 
@@ -350,9 +392,12 @@ following get the attribute, for example to run them from RAM
 (`.time_critical.*` on the Pico SDK, `.iram1.*` on the ESP8266):
 
 - `Graphics3D::render()`, both overloads;
-- the span-list functions of `gfx3d.cpp`: `allocSpan`, `cutSpan`, `appendTranslucent`,
-  `insertOpaque`, `insertTranslucent`, `insertPending`, `mergeLists` (static
-  functions taking the render context or its link array);
+- the span-list functions of `gfx3d.cpp`: `collectSpans` (the loop over the active
+  primitives of a row, out of line so that it has the registers for itself), `cutSpan`,
+  `appendTranslucent`, `insertOverlapping`, `insertTranslucent`, `insertPending`,
+  `mergeLists` (static functions taking the render context or its link array).
+  `insertOpaque` is inlined and calls `insertOverlapping` only for a span that meets
+  another one;
 - the rasterizers `rasterSpanT<blend, texture format, flat, output format>`, one per
   non-null entry of the rasterizer table of each enabled output format (blend modes
   NONE/ALPHA/ADD, the flat variant always and the smooth one with
@@ -360,8 +405,9 @@ following get the attribute, for example to run them from RAM
   format NONE plus each enabled texture format with `SHAPOGFX3D_TEXTURE`), and
   `fillLineT<output format>`; these are the explicit instantiations.
 
-- the attribute evaluation of a span, `spanAttrs<smooth, textured>` (the compiler
-  keeps the textured ones out of line; they are explicit instantiations too);
+- the attribute evaluation of a span, `smoothAttrs`, `texAttrs` and `smoothTexAttrs`
+  (out of line, shared by the rasterizers; the opaque, untextured, smooth one has
+  `smoothAttrs` inlined);
 - with `SHAPOGFX3D_SHADER`, `spanAttrsOf`, `shadeSpan` and
   `SpanShaderContext::drawStandard`.
 
@@ -369,8 +415,9 @@ Everything else `render()` runs -- the span builders, `fragNearer`/`depthAt`,
 `PerspDiv` and the pixel loop (`rasterLoop`) -- is inlined into them. The only calls
 from this code to code without the attribute are `memset` (GCC turns the reset of
 the scanline buckets, once per `render()` call, into it), the integer division
-helpers of the target (textured spans, and the clamp of a smooth span whose color
-leaves 0..255) and, on a core without `clz`, `__clzsi2`. To list them for a build,
+helpers of the target (textured spans), `clampedAttrs` (the clamp of a smooth span
+whose color leaves 0..255, rare and therefore not worth fast memory) and, on a core
+without `clz` and without an FPU, `__clzsi2`. To list them for a build,
 disassemble the section with relocations
 (`arm-none-eabi-objdump -dr -j .time_critical.gfx3d gfx3d.o`) and look for the call
 relocations (`R_ARM_THM_CALL`). With `SHAPOGFX3D_TEXTURE=0` the attributed code is

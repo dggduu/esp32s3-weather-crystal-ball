@@ -15,6 +15,7 @@
 #include "check.hpp"
 #include "shapoco/gfx2d/surface_alloc.hpp"
 #include "shapoco/gfx3d/gfx3d.hpp"
+#include "shapoco/gfx3d/shader.hpp"
 
 namespace g2 = shapoco::gfx2d;
 namespace g3 = shapoco::gfx3d;
@@ -875,6 +876,133 @@ static void testWatertight() {
   CHECK(lit > W * H);
 }
 
+// A smooth triangle whose colors change too fast for its record (a sliver) is
+// stored flat, in the color of its first vertex and in no more memory than a
+// flat one, and the triangles around it are not disturbed
+[[maybe_unused]] static void testSteepColors() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  // Pixels, y up, origin in the middle of the screen
+  r.setOrthographicProjection(-W / 2, W / 2, -H / 2, H / 2, 0.1f, 10);
+  g3::Material m = {};
+  m.diffuse = m.ambient = {1, 1, 1, 1};
+  m.blendMode = g3::BlendMode::NONE;
+  m.flags = g3::MaterialFlags::DOUBLE_SIDED | g3::MaterialFlags::VERTEX_COLOR;
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  size_t bytes[2];
+  for (int smooth = 0; smooth < 2; smooth++) {
+    r.beginScene();
+    r.translate(0, 0, -2);
+    // Before and after it, a flat triangle on the left and on the right
+    for (int k = 0; k < 3; k++) {
+      const float x = (k - 1) * 20.0f;
+      const g2::Color c = k == 1 ? 0xFF00FF00u : 0xFFFF0000u;
+      g3::Vertex v[3] = {{{x + 0.3f, -20, 0}, {0, 0, 1}, {0, 0}, c},
+                         {{x + 0.3f, 20, 0}, {0, 0, 1}, {0, 0}, c},
+                         {{x + 0.7f, 0, 0}, {0, 0, 1}, {0, 0}, c}};
+      if (k != 1) {
+        v[2].position.x = x + 8;
+      } else if (smooth) {
+        v[1].color = v[2].color = 0xFFFF00FFu;  // 0.4 px from the green
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+    }
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    bytes[smooth] = r.getStats().triBytes;
+    CHECK_EQ(r.getStats().triCount, 3);
+    CHECK_EQ(pixelAt(s, W / 2, H / 2), 0xFF00FF00u);
+    CHECK_EQ(pixelAt(s, W / 2 - 20 + 2, H / 2), 0xFFFF0000u);
+    CHECK_EQ(pixelAt(s, W / 2 + 20 + 2, H / 2), 0xFFFF0000u);
+  }
+  CHECK_EQ(bytes[0], bytes[1]);
+}
+
+// The setup reads the vertices of a triangle that lies within the guard band
+// from the vertex stage and those of a clipped one from the pieces the
+// clipping made. Depth, colors and texture coordinates must arrive either way:
+// a triangle reaching far beyond the guard band, and a small one on the same
+// plane with the same attributes there, give the same picture (float build,
+// see testFarVertex()).
+[[maybe_unused]] static void testClippedAttributes() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  const float ay = (float)H / W;
+  r.setOrthographicProjection(-1, 1, -ay, ay, 0.1f, 10);
+  const float px[3] = {-400, 400, 0}, py[3] = {-300, -300, 500};
+  g2::OwnedSurface pic[2] = {
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H),
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H)};
+  // Flat or smooth, textured or not, with and without a depth plane
+  for (int variant = 0; variant < 8; variant++) {
+    const bool smooth = variant & 1, textured = variant & 2;
+    g3::Material m = {};
+    m.diffuse = m.ambient = {1, 1, 1, 1};
+    m.blendMode = g3::BlendMode::NONE;
+    m.flags =
+        g3::MaterialFlags::DOUBLE_SIDED | g3::MaterialFlags::VERTEX_COLOR;
+    if (textured) {
+      m.texture = &T565;
+      m.flags |= g3::MaterialFlags::TEXTURE;
+    }
+    for (int k = 0; k < 2; k++) {  // reaching beyond the guard band, or not
+      r.beginScene();
+      if (variant & 4) r.beginLayer(g3::LayerFlags::NO_DEPTH);
+      r.translate(0, 0, -2);
+      r.setMaterial(M_RED);
+      r.putCube({0, 0, -0.5f}, {4, 4, 1});  // its front face is at z = 0
+      g3::Vertex v[3];
+      for (int i = 0; i < 3; i++) {
+        const float x = px[i] * (k ? 0.01f : 1), y = py[i] * (k ? 0.01f : 1);
+        const auto channel = [](float c) { return (uint32_t)(c + 0.5f); };
+        const uint32_t red = smooth ? channel(120 + 0.25f * x) : 120;
+        const uint32_t green = smooth ? channel(100 + 0.3f * y) : 100;
+        const uint32_t blue = smooth ? channel(200 - 0.1f * x) : 200;
+        // In front of the box on the right half of the screen
+        v[i] = {{x, y, 0.002f * x},
+                {0, 0, 1},
+                {0.3f * x + 0.1f * y + 0.5f, 0.2f * y - 0.1f * x + 0.5f},
+                0xFF000000u | (red << 16) | (green << 8) | blue};
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, pic[k]);
+      r.endRender();
+      CHECK_EQ(r.getStats().triDropped, 0);
+    }
+    int wrong = 0, box = 0;
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        const uint32_t a = pixelAt(pic[0], x, y), b = pixelAt(pic[1], x, y);
+        for (int sh = 0; sh < 24; sh += 8) {
+          // (a step of RGB565)
+          if (std::abs((int)(a >> sh & 255) - (int)(b >> sh & 255)) > 9) {
+            wrong++;
+            break;
+          }
+        }
+        if (b == pixelAt(pic[1], 0, 0)) box++;
+      }
+    }
+    // At the borders of texels some pixels (1 to 2.5%) fall on the other side
+    CHECK(wrong <= (textured ? W * H / 25 : 0));
+    if (!(variant & 4) && !textured) {
+      CHECK(std::abs(box - W * H / 2) <= H);
+    }
+  }
+}
+
 // A vertex far beyond the screen (and the guard band of the setup): the
 // float build clips the triangle to the guard band in screen space, so its
 // coverage stays exact; the fixed-point build clamps the vertex, which bends
@@ -1019,6 +1147,101 @@ static void testManySpans() {
   }
 }
 
+// Two surfaces that pass through each other: a red one facing the viewer and a
+// green one tilted through it, whose line of intersection is known
+static void testIntersections() {
+  g3::Graphics3D r;
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g3::Material red = {}, green = {};
+  red.flags = green.flags = g3::MaterialFlags::DOUBLE_SIDED;
+  red.diffuse = red.ambient = {1, 0, 0, 1};
+  green.diffuse = green.ambient = {0, 1, 0, 1};
+  constexpr float Z = -5, DX = 0.8f, DY = 0.3f;  // green: z = Z + DX x + DY y
+  const uint16_t idx[6] = {0, 1, 2, 2, 1, 3};
+  enum { RED = 1, GREEN = 2, LAYERS = 4 };
+  // The surfaces of `what`, red first or last
+  auto draw = [&](int what, bool redFirst) {
+    r.setClearColor({0, 0, 0, 1});
+    r.beginScene();
+    r.loadIdentity();
+    r.setPerspectiveProjection(0.6f, (float)W / H, 0.5f, 50.0f);
+    for (int k = 0; k < 2; k++) {
+      const bool isRed = (k == 0) == redFirst;
+      if (!(what & (isRed ? RED : GREEN))) continue;
+      if (what & LAYERS) r.beginLayer();
+      g3::Vertex v[4] = {};
+      for (int i = 0; i < 4; i++) {
+        const float x = (i & 1) ? 3.0f : -3.0f, y = (i & 2) ? 3.0f : -3.0f;
+        v[i].position = {x, y, isRed ? Z : Z + DX * x + DY * y};
+        v[i].normal = {0, 0, 1};
+      }
+      const g3::VertexBuffer vb = {4, v};
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, isRed ? &red : &green});
+    }
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s);
+    r.endRender();
+    return pixelAt(s, W / 2, H / 2);
+  };
+  // The part of the screen that both cover, less 1.5 pixels beside the line,
+  // against the color on either side: the pixels that are wrong
+  auto wrong = [&](g2::Color redNear, g2::Color greenNear) {
+    const float unit = 2 * 5 * std::tan(0.3f) / H;  // of a pixel at Z
+    const float margin = 1.5f * unit * std::sqrt(DX * DX + DY * DY);
+    int n = 0;
+    for (int y = 8; y < H - 8; y++) {
+      for (int x = 24; x < W - 24; x++) {
+        const float d = DX * ((float)x + 0.5f - W / 2) * unit - DY * ((float)y + 0.5f - H / 2) * unit;
+        if (std::fabs(d) < margin) continue;
+        n += pixelAt(s, x, y) != (d > 0 ? greenNear : redNear);
+      }
+    }
+    return n;
+  };
+
+  r.init(W, H, arena, sizeof(arena));
+  r.enableEnvironmentLight({1, 1, 1, 1});
+  const g2::Color R = draw(RED, true), G = draw(GREEN, true);
+  CHECK(R != G);
+  // The later layer is in front, crossing or not
+  draw(RED | GREEN | LAYERS, true);
+  CHECK_EQ(wrong(G, G), 0);
+  draw(RED | GREEN | LAYERS, false);
+  CHECK_EQ(wrong(R, R), 0);
+  for (int first = 0; first < 2; first++) {
+    draw(RED | GREEN, first);
+#if SHAPOGFX3D_INTERSECT
+    CHECK_EQ(wrong(R, G), 0);
+    CHECK_EQ(r.getStats().spanDropped, 0);
+#else
+    CHECK(wrong(R, G) > 0);
+#endif
+  }
+#if SHAPOGFX3D_INTERSECT && SHAPOGFX3D_BLEND
+  // One of them translucent: blended where it is in front, else hidden
+  green.diffuse.a = 0.5f;
+  green.blendMode = g3::BlendMode::ALPHA;
+  const g2::Color GR = draw(RED | GREEN | LAYERS, true);
+  CHECK(GR != R && GR != G);
+  for (int first = 0; first < 2; first++) {
+    draw(RED | GREEN, first);
+    CHECK_EQ(wrong(R, GR), 0);
+  }
+  green.diffuse.a = 1;
+  green.blendMode = g3::BlendMode::NONE;
+#endif
+  // A pool too small for the pieces drops spans and nothing worse
+  for (int cap = 1; cap < 5; cap++) {
+    g3::Config cfg = g3::defaultConfig(W, H, arena, sizeof(arena));
+    cfg.spanCapacity = cap;
+    r.init(cfg);
+    r.enableEnvironmentLight({1, 1, 1, 1});
+    draw(RED | GREEN, cap & 1);
+    CHECK(r.getStats().spanPeak <= cap);
+  }
+}
+
 // Rectangles in one plane, where only the order they were added in decides
 static void testEqualDepths() {
   g3::Graphics3D r;
@@ -1103,6 +1326,326 @@ static void testRenderContexts() {
   }
   CHECK(r.getStats().spanPeak > 0);
   CHECK_EQ(r.getStats().spanDropped, 0);
+}
+
+// A frame built and rendered in bands (setBuildRows()) is that of the whole
+// scene byte for byte, and each band holds fewer primitives
+static void testBuildRows() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0.1f, 0.2f, 0.3f, 1});
+  g2::OwnedSurface whole =
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g2::OwnedSurface bands =
+      g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  auto build = [&](int i) {
+    r.beginScene();
+    r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+    r.translate(0, 0, -2.5f);
+    r.enableEnvironmentLight({0.3f, 0.3f, 0.3f, 1});
+    r.enableParallelLight({-0.4f, -0.7f, -0.5f}, {0.7f, 0.7f, 0.7f, 1});
+    r.rotate(0.3f + 0.7f * (float)i, 0.5f, 1, 0.2f);
+    r.setMaterial(M_RED);
+    r.putTorus({0, 0, 0}, 0.8f, 0.3f);
+    r.putCube({0.2f, 0.1f, 0}, {0.9f, 0.9f, 0.9f}, 2);
+    // (reaches beyond the guard band: clipped)
+    r.putPlane({0, -0.8f, 0}, 400, 400);
+    r.setMaterial(M_GLASS);
+    r.putSphereUV({-0.2f, 0.3f, 0.6f}, 0.5f);
+#if SHAPOGFX3D_LINES
+    r.putWireCube({0, 0, 0}, {1.9f, 1.9f, 1.9f});
+#endif
+#if SHAPOGFX3D_POINTS
+    static g3::Vertex dots[40];
+    static uint16_t dotIndices[40];
+    for (int k = 0; k < 40; k++) {
+      const float a = 0.7f * (float)k;
+      dots[k] = {{1.1f * std::cos(a), -1.0f + 0.05f * (float)k,
+                  1.1f * std::sin(a)}, {0, 0, 1}, {0, 0}, 0xFFFFFFFFu};
+      dotIndices[k] = (uint16_t)k;
+    }
+    const g3::VertexBuffer dotBuffer = {40, dots};
+    r.setPointSize(1 + i);
+    r.putPrimitive({g3::PrimitiveType::POINTS, 0, 40, &dotBuffer, dotIndices,
+                    &M_RED});
+#endif
+    r.endScene();
+  };
+  for (int i = 0; i < 6; i++) {
+    r.setBuildRows(0, H);
+    build(i);
+    r.beginRender();
+    r.render(0, 0, W, H, whole);
+    r.endRender();
+    const int all = r.getStats().triCount;
+    for (int rows : {H / 2, 7, 1}) {
+      std::memset(bands.pixels(), 0x55, bands.bytes());
+      int most = 0;
+      for (int y = 0; y < H; y += rows) {
+        r.setBuildRows(y, rows);
+        build(i);
+        r.beginRender();
+        r.render(0, (int16_t)y, W, (int16_t)rows, bands, 0, (int16_t)y);
+        r.endRender();
+        most = std::max(most, r.getStats().triCount);
+      }
+      CHECK(std::memcmp(whole.pixels(), bands.pixels(), whole.bytes()) == 0);
+      CHECK(most < all);
+    }
+  }
+  // Rows beyond the screen: nothing is kept
+  r.setBuildRows(H, 10);
+  build(0);
+  CHECK_EQ(r.getStats().triCount, 0);
+  // init() returns to the whole screen
+  r.init(W, H, arena, sizeof(arena));
+  build(0);
+  CHECK(r.getStats().triCount > 0);
+}
+
+// The bounds of n indices
+static g3::MeshCluster clusterOf(const g3::Vertex *v, const uint16_t *idx,
+                                 int n) {
+  g3::MeshCluster m = {};
+  g3::vec3f lo = v[idx[0]].position, hi = lo, axis = {0, 0, 0};
+  auto normalOf = [&](int i) {
+    const g3::vec3f a = v[idx[i]].position;
+    return g3::normalize(g3::cross(v[idx[i + 1]].position - a,
+                                   v[idx[i + 2]].position - a));
+  };
+  for (int i = 0; i < n; i++) {
+    const g3::vec3f q = v[idx[i]].position;
+    lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+    hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+    if (i % 3 == 0) axis = axis + normalOf(i);
+  }
+  m.center = (lo + hi) * 0.5f;
+  for (int i = 0; i < n; i++) {
+    const g3::vec3f d = v[idx[i]].position - m.center;
+    m.radius = std::max(m.radius, std::sqrt(g3::dot(d, d)));
+  }
+  axis = g3::normalize(axis);
+  m.axis[0] = (int8_t)std::lround(axis.x * 127);
+  m.axis[1] = (int8_t)std::lround(axis.y * 127);
+  m.axis[2] = (int8_t)std::lround(axis.z * 127);
+  const g3::vec3f q = g3::normalize(
+      g3::vec3f{(float)m.axis[0], (float)m.axis[1], (float)m.axis[2]});
+  float least = 1;
+  for (int i = 0; i < n; i += 3) {
+    least = std::min(least, g3::dot(q, normalOf(i)));
+  }
+  const float sine = std::sqrt(std::max(0.0f, 1 - least * least));
+  m.cutoff = least <= 0.05f
+                 ? 127
+                 : (int8_t)std::min(127.0f, std::ceil(sine * 127 + 1));
+  m.indexCount = (uint16_t)n;
+  return m;
+}
+
+// Clusters (Primitive::clusters) change what is computed, never the picture:
+// the same records as without them, over random meshes, matrices (mirrored
+// and sheared ones too), projections and rows
+static void testClusters() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0.1f, 0.2f, 0.3f, 1});
+  g2::OwnedSurface a = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g2::OwnedSurface b = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  uint32_t seed = 1;
+  auto rnd = [&](float lo, float hi) {
+    seed = seed * 1664525u + 1013904223u;
+    return lo + (hi - lo) * (float)(seed >> 8) / 16777216.0f;
+  };
+  // Patches of a sphere, each a small fan of triangles with its bounds
+  constexpr int N = 48, PER = 6;
+  static g3::Vertex vtx[N * (PER + 2)];
+  static uint16_t idx[N * PER * 3 + 3];
+  static g3::MeshCluster cl[N];
+  int differ = 0, drawn = 0;
+  for (int trial = 0; trial < 401; trial++) {  // (the last mesh has narrow cones)
+    const float bump = trial % 3 == 0 ? 0.3f : 0.02f;
+    // Steps: two parallel patches apart from each other in one cluster, whose
+    // cone is narrow and whose sphere is large
+    const bool steps = trial % 3 == 2;
+    g3::vec3f n = {0, 0, 1};
+    for (int c = 0; c < N; c++) {
+      const bool second = steps && (c & 1);
+      if (!second) {
+        n = g3::normalize(
+            g3::vec3f{rnd(-1, 1), rnd(-1, 1), rnd(-1, 1) + 1e-3f});
+      }
+      const float height = second ? 0.3f : 1.0f;
+      const g3::vec3f u = g3::normalize(g3::cross(
+          n, std::fabs(n.x) < 0.7f ? g3::vec3f{1, 0, 0} : g3::vec3f{0, 1, 0}));
+      const g3::vec3f v = g3::cross(n, u);
+      g3::Vertex *p = &vtx[c * (PER + 2)];
+      for (int k = 0; k < PER + 2; k++) {
+        const float t = 6.2831853f * (float)(k - 1) / PER;
+        const float s = k ? 0.25f : 0.0f;
+        p[k] = {};
+        p[k].position = n * (height + rnd(-bump, bump)) + u * (s * std::cos(t)) +
+                        v * (s * std::sin(t));
+        p[k].normal = n;
+        p[k].color = 0xFFFFFFFFu;
+      }
+      p[PER + 1].position = p[1].position;
+      for (int k = 0; k < PER; k++) {
+        const uint16_t f[3] = {(uint16_t)(c * (PER + 2)),
+                               (uint16_t)(c * (PER + 2) + k + 1),
+                               (uint16_t)(c * (PER + 2) + k + 2)};
+        for (int j = 0; j < 3; j++) idx[(c * PER + k) * 3 + j] = f[j];
+      }
+    }
+    for (int c = 0; c < N; c++) {
+      cl[c] = clusterOf(vtx, &idx[c * PER * 3], PER * 3);
+      if (!steps) continue;
+      cl[c] = clusterOf(vtx, &idx[c * PER * 3], PER * 3 * 2);
+      cl[++c] = {{0, 0, 0}, 0, {0, 0, 0}, 127, 0};
+    }
+    // Indices after those of the clusters are drawn too
+    for (int j = 0; j < 3; j++) idx[N * PER * 3 + j] = (uint16_t)j;
+    const g3::Material mat = {
+        {0.9f, 0.7f, 0.5f, 1},
+        {0.9f, 0.7f, 0.5f, 1},
+        nullptr,
+        g3::BlendMode::NONE,
+        0, 0, 0,
+        trial % 5 == 4 ? (uint32_t)g3::MaterialFlags::DOUBLE_SIDED : 0u};
+    g3::VertexBuffer vb = {};
+    vb.vertexCount = N * (PER + 2);
+    vb.vertices = vtx;
+    g3::Primitive prim = {g3::PrimitiveType::TRIANGLES, 0,
+                          N * PER * 3 + 3, &vb, idx, &mat};
+    const float ang = rnd(0, 6), dist = rnd(0.2f, 5), shear = rnd(-0.6f, 0.6f);
+    const g3::vec3f ax = {rnd(-1, 1), rnd(-1, 1), 1.1f};
+    const g3::vec3f off = {rnd(-1, 1), rnd(-1, 1), -dist};
+    const g3::vec3f sc = {rnd(0.4f, 1.5f), rnd(0.4f, 1.5f),
+                          rnd(0.4f, 1.5f) * (trial & 1 ? -1.0f : 1.0f)};
+    const int y = (int)rnd(0, H / 2), rows = trial % 4 ? H : (int)rnd(1, H / 2);
+    int count[2];
+    for (int k = 0; k < 2; k++) {
+      prim.clusters = k ? cl : nullptr;
+      prim.clusterCount = k ? N : 0;
+      r.setBuildRows(trial % 4 ? 0 : y, rows);
+      r.beginScene();
+      if (trial % 7 == 6) {
+        r.setOrthographicProjection(-1.2f, 1.2f, -1, 1, 0.1f, 20);
+      } else {
+        r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+      }
+      r.enableEnvironmentLight({0.3f, 0.3f, 0.3f, 1});
+      r.enableParallelLight({-0.4f, -0.7f, -0.5f}, {0.7f, 0.7f, 0.7f, 1});
+      r.translate(off);
+      r.rotate(ang, ax);
+      r.scale(sc);
+      g3::mat4f sh = g3::mat4f::identity();
+      sh.m[4] = shear;
+      r.transform(sh);
+      r.putPrimitive(prim);
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, k ? b : a);
+      r.endRender();
+      count[k] = r.getStats().triCount;
+    }
+    differ += count[0] != count[1] ||
+              std::memcmp(a.pixels(), b.pixels(), a.bytes()) != 0;
+    drawn += count[1];
+  }
+  CHECK_EQ(differ, 0);
+  CHECK(drawn > 1000);
+  // ... and they do skip: indices out of range are only counted where read
+  for (uint16_t &i : idx) i = 0xFFF0;
+  g3::VertexBuffer vb = {};
+  vb.vertexCount = 1;
+  vb.vertices = vtx;
+  const g3::Primitive bad = {g3::PrimitiveType::TRIANGLES, 0, N * PER * 3,
+                             &vb, idx, &M_RED, cl, N};
+  r.setBuildRows(0, H);
+  r.beginScene();
+  r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+  r.translate(0, 0, -4);
+  r.putPrimitive(bad);
+  r.endScene();
+  const int visited = r.getStats().badIndices;
+  r.beginScene();
+  r.translate(0, 0, 4);  // behind the viewer
+  r.putPrimitive(bad);
+  r.endScene();
+  const int hidden = r.getStats().badIndices;
+  CHECK(visited > 0);
+  CHECK(visited < N * PER * 3 * 3 / 4);
+  CHECK_EQ(hidden, 0);
+}
+
+#if SHAPOGFX3D_SHADER
+static void moveBack(const g3::VertexShaderContext &, const g3::VertexIn &in,
+                     uint16_t, g3::VertexOut &out) {
+  out.position = in.position;
+  out.position.x = out.position.x - g3::scalar(20);
+}
+#endif
+
+// A cluster far beside the screen is skipped, but not where its vertices end
+// up elsewhere (skinning, a vertex shader) or a depth map takes it too
+static void testClustersKept() {
+  static const g3::Vertex v[4] = {
+      {{19.5f, -0.5f, -3}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+      {{20.5f, -0.5f, -3}, {0, 0, 1}, {1, 0}, g3::VERTEX_WHITE},
+      {{20.5f, 0.5f, -3}, {0, 0, 1}, {1, 1}, g3::VERTEX_WHITE},
+      {{19.5f, 0.5f, -3}, {0, 0, 1}, {0, 1}, g3::VERTEX_WHITE}};
+  static const uint16_t idx[6] = {0, 1, 2, 0, 2, 3};
+  static const g3::MeshCluster cluster = clusterOf(v, idx, 6);
+  g3::VertexBuffer vb = {4, v};
+  g3::Primitive p = {g3::PrimitiveType::TRIANGLES, 0, 6, &vb, idx, &M_RED,
+                     &cluster, 1};
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setPerspectiveProjection(1.0f, (float)W / H, 0.1f, 20.0f);
+  r.beginScene();
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 0);
+#if SHAPOGFX3D_SKIN
+  static const g3::SkinVertex weights[4] = {{{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}},
+                                            {{0, 0, 0, 0}, {255, 0, 0, 0}}};
+  const g3::mat4f joint = g3::mat4f::translation(-20, 0, 0);
+  vb.weights = weights;
+  r.beginScene();
+  r.setSkin(&joint, 1);
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 2);
+  vb.weights = nullptr;
+#endif
+#if SHAPOGFX3D_SHADER
+  g3::Shader shader = {};
+  shader.vertex = moveBack;
+  g3::Material mat = M_RED;
+  mat.shader = &shader;
+  p.material = &mat;
+  r.beginScene();
+  r.putPrimitive(p);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 2);
+  p.material = &M_RED;
+#endif
+#if SHAPOGFX3D_DEPTH_MAP
+  static uint16_t texels[16 * 16];
+  g3::DepthMap map;
+  map.pixels = texels;
+  map.width = map.height = 16;
+  map.matrix = g3::mat4f::orthographic(18, 22, -2, 2, 0.1f, 10);
+  r.beginScene();
+  r.beginDepthMap(map);
+  r.putPrimitive(p);
+  r.endDepthMap();
+  r.endScene();
+  CHECK_EQ(r.getStats().depthMapTriangles, 2);
+  CHECK_EQ(r.getStats().triCount, 0);
+#endif
 }
 
 // A panel for the strip queue: send() queues the strip as a driver would (or
@@ -1370,6 +1913,188 @@ static void testSmoothFanRim() {
     bad += wrong;
   }
   CHECK_EQ(bad, 0);
+}
+#endif
+
+#if SHAPOGFX3D_GOURAUD
+// Smoothly shaded spans of every length and of slow and steep color changes
+// against the exact colors: a span that changes slowly is drawn in blocks of
+// a few pixels, which may show a color no more than two pixels away.
+static void testSmoothSpans() {
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({0, 0, 0, 1});
+  const g3::Material m = {{1, 1, 1, 1}, {1, 1, 1, 1}, nullptr,
+                          g3::BlendMode::NONE, 0, 0, 0,
+                          g3::MaterialFlags::VERTEX_COLOR |
+                              g3::MaterialFlags::DOUBLE_SIDED};
+  // Change per pixel along x and y, in 1/255
+  static const float SLOPE[][3] = {{0.3f, -0.4f, 0.0f},  {1.5f, 0.5f, -1.0f},
+                                   {-1.9f, 1.9f, 1.2f},  {2.6f, -0.2f, 0.4f},
+                                   {-2.6f, 2.2f, -2.4f}, {0.0f, 0.0f, 0.0f}};
+  for (auto fmt :
+       {g2::PixelFormat::RGB565_SWAPPED, g2::PixelFormat::RGB565}) {
+    if (!g2::isFormatEnabled(fmt)) continue;
+    g2::OwnedSurface s = g2::createSurface(fmt, W, H);
+    for (const float *d : SLOPE) {
+      // A triangle whose rows are 1 to 90 pixels long, in pixels
+      const float px[3] = {3.2f, 93.4f, 3.7f}, py[3] = {1.1f, 2.3f, 62.8f};
+      auto at = [&](int k, double x, double y) {
+        return 127.5 + d[k] * (x - W / 2) * 0.98 + d[(k + 1) % 3] * 0.3 *
+                                                       (y - H / 2);
+      };
+      g3::Vertex v[3] = {};
+      double c[3][3];
+      for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++) {
+          c[i][k] = std::floor(
+              std::min(255.0, std::max(0.0, at(k, px[i], py[i]))));
+        }
+        v[i].position = {px[i], H - py[i], 0};
+        v[i].color = g2::makeColor((int)c[i][0], (int)c[i][1], (int)c[i][2]);
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.setOrthographicProjection(0, W, 0, H, 0.1f, 10);
+      r.beginScene();
+      r.translate(0, 0, -2);
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, s);
+      r.endRender();
+      const double det = (px[1] - px[0]) * (py[2] - py[0]) -
+                         (px[2] - px[0]) * (py[1] - py[0]);
+      int drawn = 0, bad = 0;
+      for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+          uint16_t p = ((const uint16_t *)s.pixels())[y * W + x];
+          if (fmt == g2::PixelFormat::RGB565_SWAPPED) p = g2::bswap16(p);
+          const double cx = x + 0.5 - px[0], cy = y + 0.5 - py[0];
+          const double w1 =
+              (cx * (py[2] - py[0]) - (px[2] - px[0]) * cy) / det;
+          const double w2 =
+              ((px[1] - px[0]) * cy - cx * (py[1] - py[0])) / det;
+          if (w1 < 0.02 || w2 < 0.02 || w1 + w2 > 0.98) continue;
+          drawn++;
+          const int got[3] = {p >> 11, (p >> 5) & 63, p & 31};
+          for (int k = 0; k < 3; k++) {
+            const double dx = ((c[1][k] - c[0][k]) * (py[2] - py[0]) -
+                               (c[2][k] - c[0][k]) * (py[1] - py[0])) /
+                              det;
+            const double e = c[0][k] + w1 * (c[1][k] - c[0][k]) +
+                             w2 * (c[2][k] - c[0][k]);
+            const double tol = std::min(2 * std::abs(dx), 4.5) + 1;
+            const int step = k == 1 ? 4 : 8;
+            bad += got[k] < (int)std::floor((e - tol) / step) ||
+                   got[k] > (int)std::floor((e + tol) / step);
+          }
+        }
+      }
+      CHECK(drawn > 2000);
+      CHECK_EQ(bad, 0);
+    }
+  }
+}
+#endif
+
+#if SHAPOGFX3D_TEXTURE && !(defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+                            SHAPOGFX3D_CORRECT_PERSPECTIVE == 0)
+// The texels at the two ends of the spans of a tilted triangle in perspective,
+// where the coordinates are exact (at level 2 the last ones follow from a
+// division a few pixels before), by a texture that holds the number of each
+// texel. Rows without a gap, with one, and of a stride that is
+// no power of two.
+static void testTexelAddresses() {
+  constexpr int TW = 128, TH = 64;
+#if defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+    SHAPOGFX3D_CORRECT_PERSPECTIVE == 2
+  constexpr double TOL = 0.5;
+#else
+  constexpr double TOL = 0.1;
+#endif
+  static const int STRIDE[] = {TW, TW * 2, TW + 20};
+  const float th = std::tan(0.5f), asp = (float)W / H;
+  g3::Graphics3D r;
+  r.init(W, H, arena, sizeof(arena));
+  r.setClearColor({1, 1, 1, 1});
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  for (int stride : STRIDE) {
+    std::vector<uint16_t> map((size_t)stride * TH, 0xFFFF);
+    for (int y = 0; y < TH; y++) {
+      for (int x = 0; x < TW; x++) map[y * stride + x] = (uint16_t)(y * TW + x);
+    }
+    const g3::Texture tex = {g3::PixelFormat::RGB565_SWAPPED, TW, TH,
+                             (uint16_t)(stride * 2), map.data()};
+    const g3::Material m = {{1, 1, 1, 1}, {1, 1, 1, 1}, &tex,
+                            g3::BlendMode::NONE, 0, 0, 0,
+                            g3::MaterialFlags::TEXTURE |
+                                g3::MaterialFlags::DOUBLE_SIDED};
+    for (int it = 0; it < 6; it++) {
+      // From facing the camera to a depth ratio of 4 across the width
+      const float tilt = (it - 2) * 0.25f, far = 1 + std::abs(tilt) * 3;
+      const float zl = tilt > 0 ? 2.0f : 2.0f * far;
+      const float zr = tilt > 0 ? 2.0f * far : 2.0f;
+      const double p[3][3] = {{-0.9 * th * asp * zl, 0.9 * th * zl, -zl},
+                              {0.9 * th * asp * zr, 0.8 * th * zr, -zr},
+                              {-0.8 * th * asp * zl, -0.9 * th * zl, -zl}};
+      const double uv[3][2] = {{0.05, 0.06}, {0.93, 0.1}, {0.08, 0.95}};
+      g3::Vertex v[3] = {};
+      for (int i = 0; i < 3; i++) {
+        v[i].position = {(float)p[i][0], (float)p[i][1], (float)p[i][2]};
+        v[i].normal = {0, 0, 1};
+        v[i].uv = {(float)uv[i][0], (float)uv[i][1]};
+      }
+      const g3::VertexBuffer vb = {3, v};
+      static const uint16_t idx[3] = {0, 1, 2};
+      r.setPerspectiveProjection(1.0f, asp, 0.3f, 50.0f);
+      r.beginScene();
+      r.enableEnvironmentLight({1, 1, 1, 1});
+      r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, idx, &m});
+      r.endScene();
+      r.beginRender();
+      r.render(0, 0, W, H, s);
+      r.endRender();
+      double worst = 0;
+      int ends = 0;
+      for (int y = 0; y < H; y++) {
+        const uint16_t *row = (const uint16_t *)s.pixels() + y * W;
+        int x0 = 0, x1 = W - 1;
+        while (x0 < W && row[x0] == 0xFFFF) x0++;
+        while (x1 > x0 && row[x1] == 0xFFFF) x1--;
+        if (x0 >= W) continue;
+        for (int x : {x0, x1}) {
+          // Where the ray through the pixel meets the plane: l d = P0 + a A + b B
+          const double d[3] = {((x + 0.5) / W * 2 - 1) * th * asp,
+                               (1 - (y + 0.5) / H * 2) * th, -1};
+          double A[3], B[3];
+          for (int k = 0; k < 3; k++) {
+            A[k] = p[1][k] - p[0][k], B[k] = p[2][k] - p[0][k];
+          }
+          auto det3 = [](const double *a, const double *b, const double *c) {
+            return a[0] * (b[1] * c[2] - b[2] * c[1]) -
+                   a[1] * (b[0] * c[2] - b[2] * c[0]) +
+                   a[2] * (b[0] * c[1] - b[1] * c[0]);
+          };
+          const double q = det3(A, B, d);
+          const double a = -det3(p[0], B, d) / q, b = -det3(A, p[0], d) / q;
+          const double u = TW * (uv[0][0] + a * (uv[1][0] - uv[0][0]) +
+                                 b * (uv[2][0] - uv[0][0]));
+          const double w = TH * (uv[0][1] + a * (uv[1][1] - uv[0][1]) +
+                                 b * (uv[2][1] - uv[0][1]));
+          // The distance to the texel, 0 inside it
+          auto off = [](double c, int t) {
+            return std::max(0.0, std::max(t - c, c - (t + 1)));
+          };
+          worst = std::max(worst, std::max(off(u, row[x] % TW),
+                                           off(w, row[x] / TW)));
+          ends++;
+        }
+      }
+      CHECK(ends > H);
+      CHECK(worst < TOL);
+    }
+  }
 }
 #endif
 
@@ -1727,6 +2452,175 @@ static void testEnvironmentMapAccuracy() {
 }
 #endif
 
+// Metaballs: the surface, what is skipped, and the memory it borrows
+static void testMetaballs() {
+  static uint8_t small[24 * 1024];
+  g2::OwnedSurface s = g2::createSurface(g2::PixelFormat::RGB565_SWAPPED, W, H);
+  g3::Graphics3D r;
+  auto start = [&](void *mem, size_t bytes) {
+    r.init(W, H, mem, bytes);
+    r.setPerspectiveProjection(0.8f, (float)W / H, 0.1f, 50);
+    r.setClearColor({0, 0, 0, 1});
+  };
+  auto begin = [&]() {
+    r.beginScene();
+    r.lookAt({0, 0, 4}, {0, 0, 0});
+    r.setMaterial(M_RED);
+  };
+  std::vector<uint8_t> image;  // red, by pixel
+  auto shoot = [&]() {
+    r.endScene();
+    r.beginRender();
+    r.render(0, 0, W, H, s.surface());
+    r.endRender();
+    image.assign(W * H, 0);
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) image[y * W + x] = (uint8_t)g2::colorR(pixelAt(s.surface(), x, y));
+    }
+    return image;
+  };
+  auto covered = [](const std::vector<uint8_t> &v) {
+    int n = 0;
+    for (uint8_t c : v) n += c != 0;
+    return n;
+  };
+  auto different = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, int more) {
+    int n = 0;
+    for (size_t i = 0; i < a.size(); i++) n += std::abs(a[i] - b[i]) > more;
+    return n;
+  };
+
+  // A ball alone is the sphere of its radius, whatever the reach and the
+  // lattice, with the sphere's normals (its light) and nothing turned inside out
+  start(arena, sizeof(arena));
+  r.enableEnvironmentLight({0.2f, 0.2f, 0.2f, 1});
+  begin();
+  r.enableParallelLight({-1, -1, -1}, {0.8f, 0.8f, 0.8f, 1});
+  r.putIcosphere({0.1f, 0.05f, 0}, 1, 4);
+  const auto sphere = shoot();
+  for (float reach : {1.3f, 2.0f, 3.5f}) {
+    const g3::Metaball ball = {{0.1f, 0.05f, 0}, 1};
+    g3::MetaballParams p;
+    p.cellSize = 0.13f;
+    p.reach = reach;
+    begin();
+    CHECK(r.putMetaballs(&ball, 1, p) == 0.13f);
+    const auto v = shoot();
+#if SHAPOGFX3D_GOURAUD  // (facets differ in where they lie)
+    CHECK(different(v, sphere, 255 / 8) <= covered(sphere) / 40);
+#endif
+    CHECK(std::abs(covered(v) - covered(sphere)) <= covered(sphere) / 40);
+  }
+
+  // Facets: the same outline, other light, smaller records
+  const g3::Metaball two[] = {{{-0.55f, 0, 0}, 0.6f}, {{0.55f, 0, 0}, 0.6f}};
+  g3::MetaballParams p;
+  p.cellSize = 0.2f;
+  begin();
+  CHECK(r.putMetaballs(two, 2, p) > 0);
+  const auto smooth = shoot();
+  const g3::Stats smoothStats = r.getStats();
+  p.flat = true;
+  begin();
+  CHECK(r.putMetaballs(two, 2, p) > 0);
+  const auto flat = shoot();
+  CHECK_EQ(covered(flat), covered(smooth));
+#if SHAPOGFX3D_GOURAUD
+  CHECK(different(flat, smooth, 0) > 0);
+  CHECK(r.getStats().triBytes < smoothStats.triBytes);
+#endif
+  CHECK_EQ(r.getStats().triCount, smoothStats.triCount);
+  p.flat = false;
+  // They have flowed together; a negative one between them parts them again
+  CHECK(smooth[H / 2 * W + W / 2] != 0);
+  const g3::Metaball dented[] = {two[0], two[1], {{0, 0, 0}, 0.6f, -1}};
+  begin();
+  CHECK(r.putMetaballs(dented, 3, p) > 0);
+  CHECK_EQ(shoot()[H / 2 * W + W / 2], 0);
+
+  // Gaps in the array are skipped, whatever else is in them
+  const float nan = std::nanf("");
+  const g3::Metaball gaps[] = {{{0, 9, 0}, 0},    two[0], {{nan, 0, 0}, -1},
+                               {{0, 0, 0}, nan}, {{nan, 0, 0}, 1}, two[1],
+                               {{0, 0, 0}, 1, 0}};
+  begin();
+  CHECK(r.putMetaballs(gaps, 7, p) > 0);
+  CHECK(shoot() == smooth);
+  // Nothing to draw is no failure
+  begin();
+  CHECK(r.putMetaballs(gaps, 1, p) == 0);
+  CHECK(r.putMetaballs(&dented[2], 1, p) == 0);
+  CHECK(r.putMetaballs(nullptr, 3, p) == 0);
+  CHECK(r.putMetaballs(two, 0, p) == 0);
+  r.endScene();
+  CHECK_EQ(r.getStats().triCount, 0);
+  CHECK_EQ(r.getStats().triDropped, 0);
+
+  // Too small an arena, or one that is nearly full: larger cells, but no
+  // holes, and what was there before is as it was. Every fill level is tried,
+  // so the estimate is wrong now and then and the surface is put again.
+  start(small, sizeof(small));
+  int coarser = 0, none = 0;
+  float last = 0;
+  for (int before = 0; before < 400; before += 7) {
+    auto scene = [&](bool balls) {
+      begin();
+      g3::vec3f at = {-1.4f, 0.9f, 0};
+      for (int i = 0; i < before; i++) {
+        const g3::Vertex v[3] = {{at, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+                                 {at + g3::vec3f{0.1f, 0, 0}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE},
+                                 {at + g3::vec3f{0, 0.1f, 0}, {0, 0, 1}, {0, 0}, g3::VERTEX_WHITE}};
+        const g3::VertexBuffer vb = {3, v};
+        static const uint16_t IDX[3] = {0, 1, 2};
+        r.putPrimitive({g3::PrimitiveType::TRIANGLES, 0, 3, &vb, IDX, nullptr});
+        at.x += 0.11f;
+        if (at.x > 1.3f) at = {-1.4f, at.y - 0.02f, 0};
+      }
+      const g3::Stats st = r.getStats();
+      if (st.triDropped) return -1.0f;  // full without them
+      return balls ? r.putMetaballs(two, 2, {0.05f, 2, false}) : 0.0f;
+    };
+    if (scene(false) < 0) break;
+    const auto without = shoot();
+    const int count = r.getStats().triCount;
+    const float cell = scene(true);
+    const auto with = shoot();
+    const g3::Stats st = r.getStats();
+    if (cell > 0) {
+      coarser += cell > 0.051f;
+      CHECK_EQ(st.triDropped, 0);
+      CHECK(st.triCount > count);
+      // (within the outline of the fine one, as far as large cells go)
+      if (cell < 0.3f) CHECK(with[H / 2 * W + W / 2] != 0);
+      last = cell;
+    } else {
+      none++;
+      CHECK_EQ(st.triDropped, 1);
+      CHECK_EQ(st.triCount, count);
+      CHECK(with == without);
+    }
+    CHECK(st.triBytes <= st.triBytesTotal);
+    // The triangles before them are untouched (at the left edge no ball)
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < 12; x++) CHECK_EQ(with[y * W + x], without[y * W + x]);
+    }
+  }
+  CHECK(coarser > 5);
+  CHECK(none > 0);
+  CHECK(last > 0.1f);
+
+  // Absurd sizes come to an end
+  begin();
+  CHECK(r.putMetaballs(two, 2, {1e-9f, 2, false}) > 0);
+  begin();
+  CHECK(r.putMetaballs(two, 2, {nan, nan, false}) >= 0);
+  begin();
+  CHECK(r.putMetaballs(two, 2, {100, 2, false}) == 0);
+  const g3::Metaball apart[] = {{{-1e6f, 0, 0}, 0.5f}, {{1e6f, 0, 0}, 0.5f}};
+  begin();
+  CHECK(r.putMetaballs(apart, 2) == 0);
+}
+
 void testGfx3D() {
   genTextures();
   testEnvMapProjection();
@@ -1739,6 +2633,7 @@ void testGfx3D() {
   testPointsAndLines();
 #endif
   testShapeWinding();
+  testMetaballs();
   testVertexColorAndIndices();
   testOffscreenTriangles();
   testVertexCacheConflicts();
@@ -1747,13 +2642,26 @@ void testGfx3D() {
   testLayersAndConfig();
   testWatertight();
   testFarVertex();
+#if !SHAPOGFX3D_FIXED_POINT  // (which clamps the vertices instead)
+  testClippedAttributes();
+#endif
   testManySpans();
   testEqualDepths();
+  testIntersections();
   testRenderContexts();
+  testBuildRows();
+  testClusters();
+  testClustersKept();
   testStream();
 #if SHAPOGFX3D_GOURAUD
+  testSteepColors();
   testSmoothFanRim();
+  testSmoothSpans();
   testSmoothFarReference();
+#endif
+#if SHAPOGFX3D_TEXTURE && !(defined(SHAPOGFX3D_CORRECT_PERSPECTIVE) && \
+                            SHAPOGFX3D_CORRECT_PERSPECTIVE == 0)
+  testTexelAddresses();
 #endif
 #if SHAPOGFX3D_TEXTURE && SHAPOGFX3D_BLEND
   testTextureAlpha();

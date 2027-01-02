@@ -1,0 +1,40 @@
+name: Deploy standee-maker to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'standee-maker/**'
+      - '.github/workflows/standee-maker-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: standee-maker-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Disable Jekyll processing
+        run: touch standee-maker/.nojekyll
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: standee-maker
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

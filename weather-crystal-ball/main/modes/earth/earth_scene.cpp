@@ -1,4 +1,5 @@
 #include "earth_scene.hpp"
+#include "snow_log.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,17 +47,17 @@ bool EarthScene::init(int width, int height) {
   width_ = width;
   height_ = height;
   if (!textures_.load()) {
-    std::printf("earth: textures missing in littlefs (/earth/*.tex)\n");
+    SNOW_LOG("earth: textures missing in littlefs (/earth/*.tex)\n");
     return false;
   }
   constexpr size_t kArenaBytes = 160u * 1024u;  // 32x16 sphere, 5 layers, 2 render contexts
   arena_ = platform::alloc(kArenaBytes, platform::Memory::FAST);
   if (!arena_) {
-    std::printf("earth: arena allocation failed\n");
+    SNOW_LOG("earth: arena allocation failed\n");
     return false;
   }
   if (!renderer_.init(width_, height_, 0, arena_, kArenaBytes)) {
-    std::printf("earth: renderer init failed\n");
+    SNOW_LOG("earth: renderer init failed\n");
     return false;
   }
   renderer_.setTextures(textures_.dayTexture(), textures_.nightTexture(),
@@ -71,7 +72,7 @@ bool EarthScene::init(int width, int height) {
   refreshTime();
   earth_geo::start();
   ready_ = renderer_.ready();
-  std::printf("earth: %s mode ready (%dx%d, sphere %dx%d, arena %u KiB)\n",
+  SNOW_LOG("earth: %s mode ready (%dx%d, sphere %dx%d, arena %u KiB)\n",
               ready_ ? "earth" : "earth(failed)", width_, height_,
               renderer_.sphereSegmentsU(), renderer_.sphereSegmentsV(),
               (unsigned)(kArenaBytes / 1024));
@@ -167,7 +168,7 @@ void EarthScene::refreshLocation() {
     }
     if (changed) {
       computeBaseView();
-      std::printf("earth: location from IP -> %s, %s (%.2f, %.2f)\n", ipLoc_.city,
+      SNOW_LOG("earth: location from IP -> %s, %s (%.2f, %.2f)\n", ipLoc_.city,
                   ipLoc_.country, (double)ipLoc_.lat, (double)ipLoc_.lon);
     }
     return;
@@ -297,7 +298,7 @@ void EarthScene::update(float dt) {
   overlayData_.autoRotate = autoRotate_;
   hud_.setData(overlayData_);
   if (hud_.tick(step)) {
-    std::printf("earth: overlay off (auto close)\n");
+    SNOW_LOG("earth: overlay off (auto close)\n");
   }
 
   // Build the 3D scene first; projectLatLon() and projectStars() then reuse

@@ -5,7 +5,7 @@
 `init()` aligns the arena to 8 bytes and carves it as follows:
 
 1. **Fixed part**: the render contexts (`Config::renderContexts`, each with line
-   buckets of 2 x screen height x `uint16_t` and a pointer per 16 screen columns
+   buckets of screen height x `uint16_t` and a pointer per 16 screen columns
    plus one for the span search hints), layer table (`SHAPOGFX3D_LAYER_MAX`
    entries of 8 bytes), matrix stack (16 entries), vertex cache (64 entries), and in
    a fixed-point build with `SHAPOGFX3D_SKIN` the converted joint matrices
@@ -40,6 +40,11 @@ the excess unused. `primitiveBytes(depth, smooth, textured)` returns what one
 primitive takes (its record and its entry) in the build and configuration at hand,
 for applications that size their arena from a scene budget.
 
+The free part between the entries and the records serves as working memory of
+[`putMetaballs()`](09_scene_construction.md#metaballs) for the duration of the call. The
+borrowed piece starts above where the entries of the triangles still to come can reach,
+and records are not placed below its end meanwhile. Nothing is reserved for it in the arena.
+
 `SHAPOGFX3D_STACK_DEPTH` and `SHAPOGFX3D_VCACHE_SIZE` size the fixed part (about
 1.1 KB and 3.5 KB at their defaults, the latter 2.8 KB with `SHAPOGFX3D_FIXED_POINT`).
 A smaller vertex cache costs re-transformed
@@ -65,15 +70,24 @@ uses context 0. The SIO interpolators are per core, so the RP2 paths work on bot
 cores. The tests render two halves on two threads (checked with ThreadSanitizer)
 and compare with a single call byte for byte.
 
+## Scenes larger than the arena
+
+The triangle buffer has to hold the primitives of one build only. With
+`setBuildRows()` ([Building in bands](09_scene_construction.md#building-in-bands)) a
+frame is built and rendered band by band, which divides the need by about the number of
+bands (primitives across a border are in both). Two renderers with half the arena
+each can take the bands in turns on two cores; nothing is shared between them but
+the constant data.
+
 ## Stack
 
 `render()` needs about 170 bytes of stack plus a rasterizer's frame (48 to 96 bytes
 on ARM); `beginRender()` about 560 bytes (the 256 counters of its radix sort). The
-deepest path of scene building goes through `putPrimitive()` into the
-triangle setup: on ARM with `SHAPOGFX3D_TEXTURE=0` about 570 bytes in the float build
-(810 when a triangle has to be clipped to the guard band; that variant of the setup
-is a separate function, so its buffers are on the stack only then) and 890 bytes in
-the fixed-point build; lines take about 660 / 860. Measure the target's own compiler
+deepest path of scene building goes through `putPrimitive()`: on ARM with
+`SHAPOGFX3D_TEXTURE=0` about 390 bytes in the float build, into the vertex stage (the
+triangle setup writes its records in place and takes 330; 730 when a triangle has to be
+clipped to the guard band, which is a separate function, so its buffers are on the stack
+only then) and 920 bytes in the fixed-point build, into the triangle setup; lines take about 660 / 860. Measure the target's own compiler
 with `-fstack-usage`; Xtensa frames are larger than ARM's.
 
 ## Memory of the depth features

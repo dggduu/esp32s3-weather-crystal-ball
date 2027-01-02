@@ -35,7 +35,7 @@ data/modes/earth/earth/
 
 每个显示模式的 littlefs 源文件各自独立放在 `data/modes/<mode>/`，CMake 只把当前选中模式的文件打进 littlefs 镜像：
 - `data/modes/<house|dog|tree|standee>/model/<id>.json` → `/model/<id>.json`
-- `data/modes/snowglobe/common/{text,timed_text}/` → `/text`、`/timed_text`
+- `data/app/snowglobe/common/{text,timed_text}/` → `/text`、`/timed_text`
 - `data/modes/standee/standee/` → `/standee`
 - `data/modes/earth/earth/` → `/earth`
 因此 Earth 镜像只含 `/earth`，狗模式镜像只含 `/model/dog.json` + 雪景球公共浮层文件，互不混入。

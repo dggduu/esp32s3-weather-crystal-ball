@@ -1,10 +1,4 @@
-## Dependencies for the snowglobe demo + GPIO6 touch key.
-## Touch stack copied from touch_sens_basic (see managed_components/).
+## Application component. External managed components are owned by the layer
+## that uses them (see components/drivers/idf_component.yml).
 dependencies:
   idf: '>=5.5'
-  espressif/touch_button: ^1.0.0
-  espressif/button: ^4
-  espressif/touch_button_sensor: ^0.3.0
-  espressif/touch_sensor_lowlevel: ^1.0.1
-  espressif/mdns: ^1.11.3
-  joltwallet/littlefs: ^1.23.4

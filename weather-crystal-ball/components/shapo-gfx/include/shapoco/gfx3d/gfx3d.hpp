@@ -30,11 +30,12 @@ using gfx2d::Texture;
 // MODEL_FORMAT_VERSION counts the members added this way; a generated header
 // static_asserts on the version it needs, so old library code refuses new
 // data at compile time rather than misreading it.
-constexpr uint16_t MODEL_FORMAT_VERSION = 4;  // 2: Material::shader
+constexpr uint16_t MODEL_FORMAT_VERSION = 5;  // 2: Material::shader
                                               // 3: Material::normalMap,
                                               //    VertexBuffer::tangents
                                               // 4: VertexBuffer::weights,
                                               //    Node::skin
+                                              // 5: Primitive::clusters
 
 struct Vertex {
   vec3f position;
@@ -177,6 +178,21 @@ enum class PrimitiveType : uint8_t {
   LINE_LOOP,   // like LINE_STRIP, closed back to the first vertex
 };
 
+// Bounds of a run of triangles, by which putPrimitive() skips the whole run
+// without reading its vertices when none of it can be seen: outside the
+// screen or the rows of setBuildRows(), or facing away. In the space of the
+// vertices (after VertexBuffer::scale and bias).
+struct MeshCluster {
+  vec3f center;  // a sphere around the triangles
+  float radius;
+  // A cone around their normals (those of the winding, not of the vertices):
+  // the axis times 127, and the sine of the half angle times 127, rounded up.
+  // 127: no cone, never taken to face away.
+  int8_t axis[3];
+  int8_t cutoff;
+  uint16_t indexCount;  // the indices follow those of the cluster before
+};
+
 struct Primitive {
   PrimitiveType type;
   uint8_t flags;  // reserved for per-primitive options (culling, depth, ...);
@@ -186,6 +202,10 @@ struct Primitive {
   const uint16_t *indices;
   const Material
       *material;  // nullptr: use the material set by Graphics3D::setMaterial()
+  // TRIANGLES: bounds of consecutive runs of the indices, or nullptr. Indices
+  // beyond those of the clusters are always processed.
+  const MeshCluster *clusters = nullptr;
+  uint16_t clusterCount = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -439,8 +459,33 @@ constexpr uint32_t MAP_ONLY = 1u << 2;
 // from it (back), by the winding of their projection into the map
 constexpr uint32_t CULL_FRONT = 1u << 3;
 constexpr uint32_t CULL_BACK = 1u << 4;
-constexpr uint32_t DEFAULT = WRITE;
 }  // namespace DepthMapFlags
+
+// ---------------------------------------------------------------------------
+// Metaballs (Graphics3D::putMetaballs())
+
+// A ball of a liquid that flows together with others near it. Each has a
+// field that falls from its center to 0 at `radius` x MetaballParams::reach;
+// where the sum of the fields is 1 the surface runs.
+struct Metaball {
+  vec3f center;        // in the space of the current matrix
+  float radius;        // of the ball when no other is near; 0 or less: this
+                       // element is not in use and is skipped
+  float strength = 1;  // factor of its field: larger, and it bulges and
+                       // draws others in from further away; negative, and it
+                       // dents them (alone it cannot be seen)
+};
+
+struct MetaballParams {
+  // The edge length of the cells the surface is sampled in, in the units of
+  // the current matrix's space; 0: a third of the largest radius. The number
+  // of triangles goes with 1 / cellSize^2, the samples with 1 / cellSize^3.
+  // Cells are made larger where the free part of the triangle buffer is too
+  // small.
+  float cellSize = 0;
+  float reach = 2;    // how far a ball's field goes, in radii (1.1 .. 4)
+  bool flat = false;  // one normal per facet instead of a smooth surface
+};
 
 // ---------------------------------------------------------------------------
 // Initialization parameters
@@ -531,6 +576,7 @@ struct StackEntry;
 struct CachedVertex;
 struct UnlitVertex;
 struct PrimSetup;
+struct ClusterCuller;
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -591,6 +637,14 @@ class Graphics3D {
 
   void beginScene();  // start building a scene
   void endScene();    // finish building a scene
+
+  // Keep only the primitives that reach the rows [y, y + rows) of the screen
+  // (the whole screen after init()); kept until the next call. A frame whose
+  // triangles do not fit in the arena can so be drawn in bands, each built
+  // and rendered in turn: the same calls between beginScene() and endScene()
+  // for every band, and render() for its rows only. The picture is that of
+  // the whole scene. Vertices are transformed once per band.
+  void setBuildRows(int y, int rows);
 
   // Open a new layer (see LayerFlags). Everything added afterwards is drawn in
   // front of everything added before, so layers must be opened back to front.
@@ -680,6 +734,15 @@ class Graphics3D {
   // Torus around +Y; u = around the ring, v = around the tube
   void putTorus(const vec3f &center, float majorRadius, float minorRadius,
                 int majorSegments = 24, int minorSegments = 12);
+  // Metaballs: the common surface of `count` balls, as triangles of the
+  // current material. No texture coordinates (they are 0); environment maps
+  // work. The memory it computes in, and that of its triangles, is the part of
+  // the triangle buffer still free: call it early in the scene, before the
+  // buffer fills up. Where that is not enough the cells are made larger, in
+  // steps of 19%. Returns the cell size used; 0 when nothing was put (no
+  // ball in use, or no room at all: counted in Stats::triDropped).
+  float putMetaballs(const Metaball *balls, int count,
+                     const MetaballParams &params = MetaballParams());
   // Line segment (unlit, 1 pixel wide) and box outline (12 edges)
   void putLine(const vec3f &a, const vec3f &b);
   void putWireCube(const vec3f &center, const vec3f &size);
@@ -733,7 +796,7 @@ class Graphics3D {
   void beginDepthMap(DepthMap &map);
   void endDepthMap() { depthMapOpen_ = false; }
   // DepthMapFlags for the triangles that follow; may change at any time
-  // (DepthMapFlags::DEFAULT at beginDepthMap())
+  // (DepthMapFlags::WRITE at beginDepthMap())
   void setDepthMapFlags(uint32_t flags) { depthMapFlags_ = flags; }
   uint32_t depthMapFlags() const { return depthMapFlags_; }
 
@@ -801,6 +864,7 @@ class Graphics3D {
   friend struct detail::VertexStage;
 
   int16_t screenW_ = 0, screenH_ = 0;
+  int rowBegin_ = 0, rowEnd_ = 0;  // see setBuildRows()
 
   // Triangle buffer. Primitive records vary in size (see gfx3d.cpp), so they
   // are packed downwards from the end of the region while the entry array
@@ -809,6 +873,8 @@ class Graphics3D {
   uint8_t *recBase_ = nullptr;   // start of the region (entry array)
   uint8_t *recTop_ = nullptr;    // lowest record stored so far
   uint8_t *recEnd_ = nullptr;    // end of the region
+  uint8_t *recFloor_ = nullptr;  // records stay above it while the memory
+                                 // below is lent out (beginScratch())
   uint16_t *entries_ = nullptr;  // == recBase_, sorted by beginRender()
   int16_t *yRange_ = nullptr;    // 2 x triCount_: yMin, yMax of each entry in its
                                  // sorted order, placed by beginRender() after the
@@ -896,7 +962,7 @@ class Graphics3D {
   // Depth map: the map, its matrix from view space and the flags
   DepthMap *depthMap_ = nullptr;
   bool depthMapOpen_ = false;
-  uint32_t depthMapFlags_ = DepthMapFlags::DEFAULT;
+  uint32_t depthMapFlags_ = DepthMapFlags::WRITE;
   mat4f depthMapView_ = mat4f::identity();
   int depthMapTris_ = 0;
   // The texels drawn into the depth map: columns [0], [2), rows [1], [3)
@@ -935,6 +1001,10 @@ class Graphics3D {
   // constants for all its quads)
   void setupPrimitive(const Material *mat, const VertexBuffer &vb,
                       detail::PrimSetup &ps);
+  // What the clusters of a primitive are tested against (none where the
+  // vertices do not stay where the bounds say)
+  void setupCuller(const detail::PrimSetup &ps,
+                   detail::ClusterCuller &cull) const;
   void putPrimitiveWith(const Primitive &prim, const Material *mat,
                         const detail::PrimSetup &ps);
   // Transformed vertex `vi` of `vb`, from the vertex cache; decodes a packed
@@ -978,16 +1048,25 @@ class Graphics3D {
   // nullptr when the triangle buffer is full. openLayer() is called first, so
   // the record belongs to the current layer.
   uint8_t *allocRecord(size_t size);
-  // Store a primitive whose header and planes are complete (see PlaneSet)
+  // The free part of the triangle buffer, as working memory while the scene
+  // is built: its start (8-byte aligned) in `mem` and its size. It lies above
+  // where the entries can grow to; the borrower sets recFloor_ to the end of
+  // what it uses, and back to nullptr when it is done.
+  size_t beginScratch(uint8_t *&mem) const;
+  // Store a primitive whose header and planes are complete (see PlaneSet):
+  // lines, points and the triangles of the fixed-point build
   void storePrimitive(const detail::TriHead &h, const detail::PlaneSet &ps,
                       bool smooth, bool textured);
-  // Float setup of a culled-in triangle; CLIP: it reaches beyond the guard
-  // band and is clipped to it
-  template <bool CLIP>
-  void emitTriangleSetup(const detail::CachedVertex &a,
-                         const detail::CachedVertex &b,
-                         const detail::CachedVertex &c,
-                         const detail::PrimSetup &prim);
+  // Float setup of a triangle that passed culling into its record (V: a
+  // CachedVertex, or the vertex of a piece of a clipped triangle), and of one
+  // that reaches beyond the guard band, clipped to it
+  template <typename V>
+  void setupTriangle(const V &a, const V &b, const V &c,
+                     const detail::CachedVertex &first, int16_t sortKey,
+                     const detail::PrimSetup &prim, bool smooth);
+  void emitClipped(const detail::CachedVertex &a, const detail::CachedVertex &b,
+                   const detail::CachedVertex &c, int16_t sortKey,
+                   const detail::PrimSetup &prim, bool smooth);
   uint8_t layerByte();  // id of the current layer, opening one if needed
   void unlitVertex(const Vertex &in, const detail::PrimSetup &ps,
                    detail::UnlitVertex &out) const;

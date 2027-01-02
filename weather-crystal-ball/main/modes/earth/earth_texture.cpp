@@ -1,4 +1,5 @@
 #include "earth_texture.hpp"
+#include "snow_log.hpp"
 
 #include <cstdio>
 
@@ -13,12 +14,12 @@ bool EarthTexture::loadOne(const char *rel, void *&pixels, g2::Texture &tex) {
   const size_t bytes = static_cast<size_t>(kWidth) * kHeight * 2u;
   pixels = platform::alloc(bytes, platform::Memory::LARGE);
   if (!pixels) {
-    std::printf("earth: no PSRAM for %s (%u bytes)\n", rel, (unsigned)bytes);
+    SNOW_LOG("earth: no PSRAM for %s (%u bytes)\n", rel, (unsigned)bytes);
     return false;
   }
   size_t got = 0;
   if (!storage::readFile(rel, pixels, bytes, &got) || got != bytes) {
-    std::printf("earth: cannot read %s (%u/%u bytes)\n", rel, (unsigned)got, (unsigned)bytes);
+    SNOW_LOG("earth: cannot read %s (%u/%u bytes)\n", rel, (unsigned)got, (unsigned)bytes);
     pixels = nullptr;
     return false;
   }

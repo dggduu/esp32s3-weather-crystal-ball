@@ -1,0 +1,11 @@
+## External managed components owned by the driver layer.
+## Touch/key stack is needed by drivers/key/esp32_touch and esp32_touch_key.cpp;
+## mdns by drivers/net/esp32; littlefs by drivers/fs/littlefs.
+dependencies:
+  idf: '>=5.5'
+  espressif/touch_button: ^1.0.0
+  espressif/button: ^4
+  espressif/touch_button_sensor: ^0.3.0
+  espressif/touch_sensor_lowlevel: ^1.0.1
+  espressif/mdns: ^1.11.3
+  joltwallet/littlefs: ^1.23.4

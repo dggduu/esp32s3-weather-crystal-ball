@@ -30,6 +30,7 @@ src/gfx2d/vg.cpp         2D vector graphics (paths, brushes, strokes, pictures)
 src/gfx2d/rig.cpp        2D skeletal animation (rig::Instance, drawBind)
 src/gfx2d/arch.hpp       architecture hooks of the 2D renderer (internal; FPU square root, PIE dispatch, RP2 interpolator, ESP8266 word loads)
 src/gfx3d/rig.cpp        3D keyframe animation (rig::Instance)
+src/gfx3d/metaballs.cpp  3D metaballs (putMetaballs)
 src/gfx3d/arch/          architecture hooks of the 3D renderer (internal; generic, split 64-bit multiply, RP2)
 lvgl_shim/               lvgl.h stand-in for LVGL font files generated without --lv-include
 bin/                     conversion tools (img2cpp, font2cpp, gltf2cpp, dbones2cpp, svg2cpp, envmap2equirect)
@@ -46,6 +47,10 @@ and `rig.hpp`, and `shapoco/gfx3d/shader.hpp` for custom shaders and `rig.hpp` f
 keyframe animation) and compile
 `src/gfx2d/*.cpp`, `src/gfx2d/font/*.cpp` (the bundled LVGL fonts) and `src/gfx3d/*.cpp`. Header guards and compile-time options use
 the prefixes `SHAPOGFX_` (shared), `SHAPOGFX2D_` and `SHAPOGFX3D_`.
+
+[sgfx-arduino](https://github.com/shapoco/sgfx-arduino) (experimental) is an Arduino library
+generated from `include/` and `src/`. It turns on the options that are opt-in here, and
+`SHAPOGFX3D_FIXED_POINT` on the RP2040.
 
 ## Version (`version.hpp`)
 

@@ -99,6 +99,12 @@ CONFIG_SHAPOGFX_FORMAT_RGB444=n
 # Prefer PSRAM for Wi-Fi/LWIP buffers and mDNS task/memory so internal RAM
 # stays free for the LCD DMA strip buffers, TLS, and Wi-Fi hardware buffers.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Keep an extra 40 KB of internal RAM out of reach of libc malloc() at boot:
+# the post-connect burst (SNTP + mDNS + httpd + first HTTPS fetches) once
+# bottomed internal memory out and lwIP failed to allocate its per-thread
+# semaphore (84 bytes, explicit MALLOC_CAP_INTERNAL), crashing
+# netconn_gethostbyname_n. Small allocations shift to PSRAM instead.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=40960
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4

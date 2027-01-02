@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2d4038">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="立牌转换">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<title>立牌模型转换器</title>
+<style>
+:root{--p:#409eff;--pl:#ecf5ff;--ok:#67c23a;--danger:#f56c6c;--warn:#e6a23c;--t1:#303133;--t2:#606266;--t3:#909399;--bd:#dcdfe6;--bl:#ebeef5;--fill:#f5f7fa;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fill);color:var(--t1);font-family:"Helvetica Neue",Helvetica,"PingFang SC","Microsoft YaHei",Arial,sans-serif;font-size:14px;line-height:1.5}
+.wrap{max-width:720px;margin:0 auto;padding:16px 12px 48px}
+h1{font-size:18px;margin:4px 0 2px}
+.lead{color:var(--t3);font-size:12px;margin:0 0 14px}
+.card{background:#fff;border:1px solid var(--bl);border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,.05);margin-bottom:14px;overflow:hidden}
+.card h2{margin:0;font-size:15px;padding:12px 16px;border-bottom:1px solid var(--bl)}
+.body{padding:14px 16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--t2);flex:1 1 130px;min-width:0}
+.field input,.field select{height:34px;border:1px solid var(--bd);border-radius:6px;padding:0 8px;font-size:14px;background:#fff;color:var(--t1);width:100%}
+.field input[type=color]{padding:2px;min-width:44px}
+.field.wide{flex:1 1 100%}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border-radius:6px;border:1px solid var(--bd);background:#fff;color:var(--t2);font-size:14px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#c6e2ff;color:var(--p);background:var(--pl)}
+.btn.primary{background:var(--p);border-color:var(--p);color:#fff}
+.btn.primary:hover{opacity:.9;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.accent{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn.accent:hover{opacity:.9;color:#fff}
+.muted{color:var(--t3);font-size:12px}
+.previews{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.pv{flex:1 1 150px;min-width:0}
+.pv .cap{font-size:12px;color:var(--t3);margin-bottom:4px}
+.pv canvas,.pv img{display:block;width:100%;max-width:260px;aspect-ratio:1/1;border:1px solid var(--bd);border-radius:6px;background-color:#fff}
+.checker{background-image:linear-gradient(45deg,#e8e8e8 25%,transparent 25%),linear-gradient(-45deg,#e8e8e8 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e8e8e8 75%),linear-gradient(-45deg,transparent 75%,#e8e8e8 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;background-color:#fff}
+details{margin-top:12px;border-top:1px solid var(--bl);padding-top:10px}
+details summary{cursor:pointer;color:var(--p);font-size:13px;user-select:none}
+.adv{margin-top:10px;display:flex;flex-wrap:wrap;gap:10px}
+.adv .field{flex:1 1 46%;min-width:120px}
+.adv .colors{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:8px}
+.chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2);margin:8px 0}
+.chk input{width:18px;height:18px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.status{margin-top:10px;font-size:13px;color:var(--t2);white-space:pre-wrap;word-break:break-word;min-height:1.2em}
+.status.ok{color:#529b2e}
+.status.err{color:#c45656}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:40;padding:9px 16px;border-radius:6px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.12);display:none;max-width:90vw}
+.toast.show{display:block}
+.toast.ok{background:#f0f9eb;border:1px solid #e1f3d8;color:#529b2e}
+.toast.err{background:#fef0f0;border:1px solid #fde2e2;color:#c45656}
+hr.sep{border:0;border-top:1px solid var(--bl);margin:14px 0}
+@media (max-width:520px){
+  .wrap{padding:12px 10px 40px}
+  .adv .field{flex:1 1 100%}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>立牌模型转换器</h1>
+  <p class="lead">在手机/电脑浏览器本地把图片转换为 ShapoGFX 立牌资源（.sst）。转换在浏览器内完成，不占用设备资源；生成后下载文件，或直接上传到设备。</p>
+
+  <div class="card">
+    <h2>1. 选择图片</h2>
+    <div class="body">
+      <div class="row">
+        <div class="field wide">
+          <span>图片（PNG / JPG / WebP，推荐透明底 PNG）</span>
+          <input id="imgFile" type="file" accept="image/*">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="field">
+          <span>资源名称（文件名，字母/数字/下划线/连字符，≤31 字符）</span>
+          <input id="name" type="text" value="standee" maxlength="31" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <span>贴图分辨率</span>
+          <select id="size">
+            <option value="64">64 × 64（8 KB）</option>
+            <option value="128">128 × 128（32 KB）</option>
+            <option value="256" selected>256 × 256（128 KB，推荐）</option>
+            <option value="512">512 × 512（512 KB）</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>背景处理</span>
+          <select id="bgMode">
+            <option value="auto" selected>自动（有透明通道保留，否则抠白底）</option>
+            <option value="white">总是抠白底</option>
+            <option value="none">不处理</option>
+          </select>
+        </div>
+      </div>
+      <div class="previews">
+        <div class="pv"><div class="cap">原图</div><canvas id="srcCanvas" width="200" height="200" class="checker"></canvas></div>
+        <div class="pv"><div class="cap">转换后的贴图预览</div><canvas id="outCanvas" width="256" height="256" class="checker"></canvas></div>
+      </div>
+
+      <details>
+        <summary>高级参数（轮廓、尺寸、配色）</summary>
+        <div class="adv">
+          <label class="field"><span>立牌高度（世界单位，0.2~2.0）</span><input id="height" type="number" step="0.01" min="0.2" max="2.0" value="1.08"></label>
+          <label class="field"><span>侧壁厚度（0.005~0.15）</span><input id="thickness" type="number" step="0.002" min="0.005" max="0.15" value="0.024"></label>
+          <label class="field"><span>侧壁颜色</span><input id="edgeColor" type="color" value="#f4ece0"></label>
+          <label class="field"><span>轮廓网格分辨率（16~128）</span><input id="edgeGrid" type="number" step="1" min="16" max="128" value="64"></label>
+          <label class="field"><span>轮廓简化容差（0.001~0.1）</span><input id="simplify" type="number" step="0.001" min="0.001" max="0.1" value="0.008"></label>
+          <label class="field"><span>侧壁目标最大三角面数</span><input id="maxRimTris" type="number" step="10" min="20" max="1000" value="140"></label>
+          <label class="field"><span>轮廓平滑次数</span><input id="smoothIters" type="number" step="1" min="0" max="10" value="2"></label>
+          <label class="field"><span>不透明阈值 alpha（0~254）</span><input id="alphaThreshold" type="number" step="1" min="0" max="254" value="48"></label>
+          <label class="field"><span>抠白底容差（0~255）</span><input id="bgTolerance" type="number" step="1" min="0" max="255" value="28"></label>
+          <label class="field"><span>贴图留边比例（0~0.25）</span><input id="padding" type="number" step="0.005" min="0" max="0.25" value="0.03"></label>
+          <label class="field"><span>垂直偏移 yOffset（-1~1）</span><input id="yOffset" type="number" step="0.01" min="-1" max="1" value="0"></label>
+          <div class="field">
+            <label class="chk"><input id="mirrorBack" type="checkbox" checked><span>背面镜像贴图</span></label>
+          </div>
+          <div class="colors">
+            <label class="field"><span>天空盒 顶部</span><input class="pal" id="skyTop" type="color" value="#2d4038"></label>
+            <label class="field"><span>天空盒 中上</span><input class="pal" id="skyMid" type="color" value="#526b5c"></label>
+            <label class="field"><span>天空盒 地平线</span><input class="pal" id="skyHorizon" type="color" value="#e6dcc4"></label>
+            <label class="field"><span>天空盒 底部</span><input class="pal" id="skyLow" type="color" value="#3a4a40"></label>
+            <label class="field"><span>底座 台面</span><input class="pal" id="pedestalTop" type="color" value="#f4ece0"></label>
+            <label class="field"><span>底座 金边（亮）</span><input class="pal" id="pedestalGold" type="color" value="#dcb96b"></label>
+            <label class="field"><span>底座 金边（暗）</span><input class="pal" id="pedestalGoldShade" type="color" value="#b89248"></label>
+            <label class="field"><span>底座 柱身</span><input class="pal" id="pedestalBody" type="color" value="#3e5446"></label>
+            <label class="field"><span>底座 底板</span><input class="pal" id="pedestalBase" type="color" value="#28362d"></label>
+          </div>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button id="genBtn" class="btn primary" type="button">生成 .sst</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. 保存 / 上传到设备</h2>
+    <div class="body">
+      <div class="status" id="info">尚未生成。</div>
+      <div class="actions">
+        <button id="downloadBtn" class="btn" type="button" disabled>下载 .sst 文件</button>
+      </div>
+      <hr class="sep">
+      <div class="row">
+        <label class="field" style="flex:1 1 200px"><span>设备地址（连接设备热点后通常为 http://192.168.7.1 或设备 IP）</span>
+          <input id="device" type="url" value="http://192.168.7.1" autocapitalize="off" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="actions" style="margin-top:0;align-self:flex-end">
+          <button id="pingBtn" class="btn" type="button">测试连接</button>
+          <button id="uploadBtn" class="btn accent" type="button" disabled>上传并切换立牌</button>
+        </div>
+      </div>
+      <div class="status" id="uploadStatus"></div>
+      <div class="muted" id="uploadHint" style="margin-top:6px"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>说明</h2>
+    <div class="body muted" style="font-size:12px;line-height:1.7">
+      本页面是一个可离线使用的网页应用（PWA）：在 HTTPS 或 localhost 下打开一次后即可“添加到主屏幕”，断网也能使用。
+      转换过程完全在当前浏览器内进行，不会发送图片到任何服务器。<br>
+      生成的 .sst 与设备工具 tools/img2standee.py 使用同一套算法与二进制格式（ARGB4444 纹理 + Marching Squares 拉伸侧壁）。
+      “上传并切换立牌”需要设备启用“模型与文件”网页模块（/api/files/upload、/api/resources/select）并在同一局域网内。
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script src="./standee_maker.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
