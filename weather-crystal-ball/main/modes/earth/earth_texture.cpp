@@ -31,9 +31,9 @@ bool EarthTexture::loadOne(const char *rel, void *&pixels, g2::Texture &tex) {
 }
 
 bool EarthTexture::load() {
-  const bool a = loadOne("/earth/earth_day_256x128.tex", day_, dayTex_);
-  const bool b = loadOne("/earth/earth_night_256x128.tex", night_, nightTex_);
-  const bool c = loadOne("/earth/earth_clouds_256x128.tex", cloud_, cloudTex_);
+  const bool a = loadOne("/earth/earth_day_512x256.tex", day_, dayTex_);
+  const bool b = loadOne("/earth/earth_night_512x256.tex", night_, nightTex_);
+  const bool c = loadOne("/earth/earth_clouds_512x256.tex", cloud_, cloudTex_);
   return a && b && c;
 }
 

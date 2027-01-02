@@ -61,20 +61,30 @@ void EarthRenderer::beginFrame(float modelSpinYaw, float camYawRad, float camPit
 
   const g3::vec3f eye = orbitEye(camYawRad, camPitchRad, cameraDistance);
   view_ = g3::mat4f::lookAt(eye, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+  viewProj_ = projection_ * view_;  // cached for projectLatLon()
   const g3::mat4f model = g3::mat4f::rotation(modelSpinYaw, {0.0f, 1.0f, 0.0f});
   const g3::vec3f toSunWorld = model.transformDir(toSunModel);
   const g3::vec3f toSunView = view_.transformDir(toSunWorld);
   const g3::vec3f lightTravelModel = {-toSunModel.x, -toSunModel.y, -toSunModel.z};
 
+  // The atmosphere passes are screen-space span shaders; shrink their camera
+  // facing quads to just the area they can write (ring / disc bounding box)
+  // so the span loop skips most of the screen instead of every pixel.
+  const float globeR = globeScreenRadius(cameraDistance);
+  const float haloHalfWorld = (globeR * 1.26f + 10.0f) * cameraDistance / focalPx_;
+  const float veilHalfWorld = (globeR + 4.0f) * cameraDistance / focalPx_;
+
   g3d_.beginScene();
 
   // Camera-facing halo quad in view space at the Earth's distance. Its span
-  // shader only uses screen coordinates, so the quad stays full-screen while
+  // shader only uses screen coordinates, so the quad stays centred while
   // the camera orbits.
   g3d_.loadIdentity();
   g3d_.translate(0.0f, 0.0f, -cameraDistance);
   g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
-  atmosphere_.update(globeScreenRadius(cameraDistance), toSunView);
+  atmosphere_.update(globeR, toSunView);
+  g3d_.scale(haloHalfWorld / atmosphere_.quadHalfSize(),
+             haloHalfWorld / atmosphere_.quadHalfSize(), 1.0f);
   g3d_.setMaterial(atmosphere_.haloMaterial());
   g3d_.putPrimitive(atmosphere_.primitive());
 
@@ -117,6 +127,8 @@ void EarthRenderer::beginFrame(float modelSpinYaw, float camYawRad, float camPit
   g3d_.loadIdentity();
   g3d_.translate(0.0f, 0.0f, -cameraDistance);
   g3d_.beginLayer(g3::LayerFlags::NO_DEPTH);
+  g3d_.scale(veilHalfWorld / atmosphere_.quadHalfSize(),
+             veilHalfWorld / atmosphere_.quadHalfSize(), 1.0f);
   g3d_.setMaterial(atmosphere_.veilMaterial());
   g3d_.putPrimitive(atmosphere_.primitive());
 
@@ -145,10 +157,9 @@ bool EarthRenderer::projectLatLon(float latDeg, float lonDeg, float modelSpinYaw
   // i.e. world . eye > 1 for a unit sphere.
   visible = (world.x * eye.x + world.y * eye.y + world.z * eye.z) > 1.03f;
 
-  const g3::mat4f view = g3::mat4f::lookAt(eye, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
-  const g3::mat4f viewProj = projection_ * view;
+  // beginFrame() cached projection_ * view_ for the current camera.
   g3::vec2f out{};
-  if (!g3::projectToScreen(viewProj, world, width_, height_, out)) {
+  if (!g3::projectToScreen(viewProj_, world, width_, height_, out)) {
     visible = false;
     return false;
   }

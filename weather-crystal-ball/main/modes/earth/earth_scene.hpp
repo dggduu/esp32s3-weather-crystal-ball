@@ -46,13 +46,23 @@ class EarthScene {
     earth::g3::vec3f dir{0.0f, 0.0f, -1.0f};  // world direction at infinity
     uint8_t r = 0, g = 0, b = 0;
     uint8_t size = 1;
+    uint8_t base = 255;    // peak brightness (0..255)
+    uint8_t twPhase = 0;   // twinkle phase offset
+    uint8_t twSpeed = 0;   // 0 = steady, 1..3 = twinkle rate class
   };
-  static constexpr int kStarCount = 600;
+  static constexpr int kStarCount = 800;
   Star stars_[kStarCount] = {};
+  // Per-frame projected positions / brightness, computed once in update()
+  // so draw() only does integer band filtering (was: full projection per strip).
+  int16_t starSX_[kStarCount] = {};
+  int16_t starSY_[kStarCount] = {};
+  uint8_t starBright_[kStarCount] = {};
   void buildStars();
+  void projectStars();
   void refreshLocation();
   void computeBaseView();
   void refreshTime();
+  void refreshSun();
   void drawMarker(shapoco::gfx2d::Graphics2D &g) const;
 
   int width_ = 0, height_ = 0;

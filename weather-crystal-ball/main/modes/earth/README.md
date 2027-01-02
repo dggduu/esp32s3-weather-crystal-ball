@@ -21,16 +21,16 @@ main/app/hud_base.hpp        HUD 基类（可见性、触摸活动、自动关�
 main/modes/earth/
 ├── earth_math.hpp           经纬度球面坐标、聚焦视角、近似太阳位置
 ├── earth_model.*            经纬度球体（默认 32×16，顶点/索引在 PSRAM）
-├── earth_texture.*          从 littlefs /earth/*.tex 加载 256×128 RGB565_SWAPPED 到 PSRAM
+├── earth_texture.*          从 littlefs /earth/*.tex 加载 512×256 RGB565_SWAPPED 到 PSRAM
 ├── earth_daynight.*         昼/夜/云顶点着色器与材质（昼夜固定开启）
 ├── earth_atmosphere.*       自定义 span 着色器：外圈光晕 + 地表雾化（RGB565_SWAPPED 写回）
 ├── earth_renderer.*         Graphics3D 5 层场景；按条带 renderStrip()，双核双上下文
 ├── earth_overlay.*          EarthOverlay 绘制 + EarthHud（继承 HudBase）
 └── earth_scene.*            自动旋转、IMU 局部视角、SNTP 昼夜、星空背景、触摸响应
 data/modes/earth/earth/
-├── earth_day_256x128.tex
-├── earth_night_256x128.tex
-└── earth_clouds_256x128.tex
+├── earth_day_512x256.tex
+├── earth_night_512x256.tex
+└── earth_clouds_512x256.tex
 ```
 
 每个显示模式的 littlefs 源文件各自独立放在 `data/modes/<mode>/`，CMake 只把当前选中模式的文件打进 littlefs 镜像：
@@ -69,15 +69,18 @@ Earth 模式已去掉长按 3 s 的 IMU 校准 / 视角复位；IMU 零偏由 `O
 - 现有网络任务在 Wi-Fi 连接后启动 SNTP；成功后系统 UTC 时间有效（`platform::localTime()` 以年份 ≥ 2024 判断）。
 - `EarthScene::update()` 每帧按系统 UTC 计算近似太阳直射点（Cooper 赤纬 + 时差 + 时角，误差约 1–2°），得到地球地理坐标系中的太阳方向；昼夜贴在正确地理位置上并随地球自转保持不动。
 - SNTP 同步前保留上次有效方向（首次用春分正午兜底），浮层显示“时间未同步”；同步后下一帧自动切换为真实 UTC 昼夜。
-- 昼夜与云层固定开启，不提供开关。
+- 昼夜与云层固定开启，不提供开关。云层亮度跟随日照：随晨昏线淡出，夜面基本不可见（ADD 混合无法压暗，任何恒定底亮都会在城市灯光上发灰）。
+- **云层漂移**：云球相对地表绕极轴缓慢东移（`earth_scene.cpp` 的 `cloudDrift_`，0.010 rad/s，约 10.5 分钟自转一圈），与 8°/s 的地球自转叠加，形成云层缓慢偏移的效果。
 
 ## 视觉：不占满屏、带星星、雾化
 
 - **卫星视角相机**：地球只绕极轴自转（`spinYaw`，8°/s），相机在轨道上绕地球运动（`camYaw/camPitch`，IMU 偏移叠加在其上），始终 `lookAt` 地心。初始视角按 IP 城市经度把地球转到正面、按城市纬度抬高相机，使城市居中；IMU 转动时是相机在动，地球不会整体倾斜。
 - 360×360 逻辑屏，默认相机距离 4.75，地球半径约 124 px（直径约 248 px），四周留出约 56 px 给星空与大气光晕，不再“糊满全屏”。
-- **星空**：600 颗恒星方向均匀分布在天球上（RAM 约 10 KB），每帧经当前相机视图矩阵投影到屏幕（只画落入当前条带的星点），相机随 IMU 环绕时星空随之移动，产生“从卫星上看地球”的视差感；不需要整屏背景缓冲。
+- **星空**：800 颗恒星方向均匀分布在天球上，每帧在 update() 里投影到屏幕坐标并缓存（含正弦表闪烁与按亮度分级的 1/2/3 px 星点），draw() 只做整数条带过滤——旧实现每个条带都重复投影全部星星，约合每帧 36 次冗余浮点矩阵运算。相机随 IMU 环绕时星空随之移动，产生“从卫星上看地球”的视差感。
 - 地球本身仍保留 5 层：外圈光晕（span shader，球后）→ 白天不透明 → 夜间加色 → 云层加色 → 地表雾化（span shader，球前），昼侧边缘有蓝雾过渡，夜侧保留城市灯光。
 - 选中城市用小金点标记，随自转移动、转到背面隐藏。
+- **定点运算**：大气光晕/雾化两个 span shader 的 RGB565 快速路径已全部改为整数定点（Q8 像素坐标 + Q12/Q14 系数、整数 isqrt、smoothstep 查找表），不再逐像素做浮点 sqrt 与浮点→整型转换；宿主对照测试中定点与浮点公式最大通道偏差 ≤ 2.4/255（RGB565 量化级别）。两个 pass 的相机朝向 quad 也收缩到各自的实际作用范围（光晕环 / 圆盘包围盒），span 循环从全屏 ~26 万次/帧降到 ~7 万次/帧。
+- **贴图**：512×256 RGB565_SWAPPED，由 `tools/prepare_earth_textures.py` 从 `ref/` 里的 NASA Blue Marble / Black Marble（灰度灯光版）与 Solar System Scope 云层生成（`--size 512`，Pillow + numpy）。
 
 ## 性能与内存（针对真机 4 fps 的优化）
 
@@ -88,7 +91,7 @@ Earth 模式已去掉长按 3 s 的 IMU 校准 / 视角复位；IMU 零偏由 `O
 | 球体网格 | 48×24 | **32×16**（detail 0；1=48×24，2=64×32） |
 | 可见三角形/帧（5 层合计） | ~2350 | **~1014**（宿主模拟实测） |
 | arena | 384 KiB，PSRAM | **160 KiB，内部 SRAM**（`Memory::FAST`；宿主实测 used 129.7 KiB / 160 KiB） |
-| 贴图 | 512×256 ×3 = 768 KiB，PSRAM | **256×128 ×3 = 192 KiB，PSRAM** |
+| 贴图 | 256×128 ×3 = 192 KiB，PSRAM | **512×256 ×3 = 768 KiB，PSRAM**（屏幕面积不变，采样带宽基本不变，细节翻倍） |
 | spanCapacity | 320 | **192**（实测峰值 102） |
 | 屏幕占比 | 半径 142 px（+光晕接近满屏） | **半径 ~124 px**，星空留白 |
 | HUD | 常开 | 继承 `HudBase`，6 s 无操作自动关闭 |
@@ -105,7 +108,7 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
-当前 Earth 模式构建：app 2,093,280 B（4 MB 分区余 50%），littlefs 4,128,768 B（只包含 `/earth` 三张 256×128 贴图）。`weather-crystal-ball/firmware-earth-mode/` 保存了对应产物（`*.bin` 被根 `.gitignore` 忽略）：
+当前 Earth 模式构建：littlefs 镜像只包含 `/earth` 三张 512×256 贴图（768 KiB）。`weather-crystal-ball/firmware-earth-mode/` 保存了对应产物（`*.bin` 被根 `.gitignore` 忽略）：
 
 ```sh
 esptool.py --chip esp32s3 -b 460800 write_flash \

@@ -74,3 +74,4 @@ build.ps1
 img/
 .screenshots/
 touchkey-tune/.devcontainer/
+ref/

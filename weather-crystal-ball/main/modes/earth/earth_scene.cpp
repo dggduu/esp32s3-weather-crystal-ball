@@ -28,6 +28,18 @@ inline float wrapPi(float a) {
 inline float clampf(float v, float lo, float hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
+
+// 256-step sine LUT (0..255) used for star twinkling.
+struct SinLut256 {
+  uint8_t v[256];
+  SinLut256() {
+    for (int i = 0; i < 256; ++i) {
+      v[i] = static_cast<uint8_t>(
+          (0.5f + 0.5f * std::sin(kTwoPi * i / 256.0f)) * 255.0f + 0.5f);
+    }
+  }
+};
+const SinLut256 kSinLut;
 }  // namespace
 
 bool EarthScene::init(int width, int height) {
@@ -68,8 +80,8 @@ bool EarthScene::init(int width, int height) {
 
 void EarthScene::buildStars() {
   // Stars live on a celestial sphere around the Earth and are projected
-  // through the current camera view every frame, so they shift naturally when
-  // the satellite camera orbits (IMU view tracking).
+  // through the current camera view once per frame, so they shift naturally
+  // when the satellite camera orbits (IMU view tracking).
   uint32_t state = 0x9E3779B9u;
   auto rnd = [&]() -> uint32_t {
     state ^= state << 13;
@@ -86,12 +98,50 @@ void EarthScene::buildStars() {
     const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
     st.dir = {r * std::cos(phi), z, r * std::sin(phi)};
     const float b = static_cast<float>(rnd() & 0xFFFFu) / 65535.0f;
-    const float gain = 0.22f + 0.78f * b * b * b;
+    const float gain = 0.25f + 0.75f * b * b;  // brighter tail than a b^3 curve
     const float warm = static_cast<float>(rnd() & 0xFFu) / 255.0f;
-    st.r = static_cast<uint8_t>(std::min(255.0f, 225.0f * gain * (0.86f + 0.14f * warm)));
-    st.g = static_cast<uint8_t>(std::min(255.0f, 225.0f * gain * 0.92f));
-    st.b = static_cast<uint8_t>(std::min(255.0f, 225.0f * gain * (1.0f - 0.10f * warm)));
-    st.size = (b > 0.94f) ? 2 : 1;
+    st.r = static_cast<uint8_t>(std::min(255.0f, 240.0f * gain * (0.88f + 0.12f * warm)));
+    st.g = static_cast<uint8_t>(std::min(255.0f, 240.0f * gain * 0.94f));
+    st.b = static_cast<uint8_t>(std::min(255.0f, 240.0f * gain * (1.0f - 0.10f * warm)));
+    st.base = 235;
+    st.size = (b > 0.985f) ? 3 : ((b > 0.90f) ? 2 : 1);
+    st.twPhase = static_cast<uint8_t>(rnd() & 0xFFu);
+    const uint32_t rr = rnd();
+    st.twSpeed = static_cast<uint8_t>((rr & 7u) < 3u ? 0u : 1u + ((rr >> 8) & 1u));
+  }
+}
+
+void EarthScene::projectStars() {
+  // Project every star through the current camera once per frame (update())
+  // and cache screen position + brightness; draw() then only filters by the
+  // strip band with integer compares. Previously every strip re-projected
+  // all stars, i.e. ~36x redundant float matrix work per frame.
+  const g3::mat4f &view = renderer_.viewMatrix();
+  const float focal = renderer_.focalPx();
+  const float cx = width_ * 0.5f, cy = height_ * 0.5f;
+  const uint32_t tick = static_cast<uint32_t>(time_ * 128.0f);  // 128 LUT steps/s
+  for (int i = 0; i < kStarCount; ++i) {
+    const Star &st = stars_[i];
+    const g3::vec3f v = view.transformDir(st.dir);
+    if (v.z > -0.10f) {  // behind the camera
+      starSX_[i] = -1;
+      continue;
+    }
+    const float inv = focal / -v.z;
+    const int sx = static_cast<int>(std::lround(cx + v.x * inv));
+    const int sy = static_cast<int>(std::lround(cy - v.y * inv));
+    if (sx < 0 || sx >= width_ || sy < 0 || sy >= height_) {
+      starSX_[i] = -1;
+      continue;
+    }
+    starSX_[i] = static_cast<int16_t>(sx);
+    starSY_[i] = static_cast<int16_t>(sy);
+    uint8_t factor = 255;
+    if (st.twSpeed != 0) {
+      const uint8_t s = kSinLut.v[(st.twPhase + ((tick * st.twSpeed) & 255u)) & 255u];
+      factor = static_cast<uint8_t>(178 + (77 * s) / 255);  // 0.70..1.0
+    }
+    starBright_[i] = static_cast<uint8_t>((st.base * factor) >> 8);
   }
 }
 
@@ -195,36 +245,11 @@ void EarthScene::refreshTime() {
   }
 }
 
-void EarthScene::update(float dt) {
-  if (!ready_) return;
-  const float step = clampf(dt, 0.0f, 0.1f);
-  time_ += step;
-  refreshTimer_ += step;
-  if (refreshTimer_ >= 0.25f) {
-    refreshTimer_ = 0.0f;
-    earth_geo::Location ipLoc;
-    if (earth_geo::take(ipLoc)) {
-      ipLoc_ = ipLoc;
-      ipValid_ = true;
-      refreshLocation();
-      refreshTime();
-    } else {
-      refreshLocation();
-      refreshTime();
-    }
-  }
-
-  if (autoRotate_ && step > 0.0f) {
-    spinYaw_ = wrapPi(spinYaw_ + kAutoRotateSpeed * step);
-  }
-  cloudDrift_ = std::fmod(cloudDrift_ + 0.010f * step, kTwoPi);
-
-  const float camYaw = baseCamYaw_ + orbitYaw_;
-  const float camPitch = clampf(baseCamPitch_ + orbitPitch_, -kPitchLimit, kPitchLimit);
-
+void EarthScene::refreshSun() {
   // Sun direction follows the real UTC clock set by SNTP. Until the clock has
   // been synchronised (year >= 2024) the last valid direction (or a neutral
-  // equinox noon fallback) is kept, and the overlay shows "time not synced".
+  // equinox noon fallback) is kept. Refreshed at 4 Hz together with the
+  // overlay time; the subsolar point only moves ~0.25 deg per minute.
   const std::time_t now = std::time(nullptr);
   std::tm utc{};
   if (const std::tm *g = std::gmtime(&now)) utc = *g;
@@ -238,17 +263,51 @@ void EarthScene::update(float dt) {
     const earth::SubsolarPoint fallback = earth::computeSubsolarPoint(80, 12.0);
     toSunModel_ = earth::latLonToUnit(fallback.declinationDeg, fallback.subsolarLonDeg);
   }
+}
+
+void EarthScene::update(float dt) {
+  if (!ready_) return;
+  const float step = clampf(dt, 0.0f, 0.1f);
+  time_ += step;
+  refreshTimer_ += step;
+  if (refreshTimer_ >= 0.25f) {
+    refreshTimer_ = 0.0f;
+    earth_geo::Location ipLoc;
+    if (earth_geo::take(ipLoc)) {
+      ipLoc_ = ipLoc;
+      ipValid_ = true;
+      refreshLocation();
+      refreshSun();
+      refreshTime();
+    } else {
+      refreshLocation();
+      refreshSun();
+      refreshTime();
+    }
+  }
+
+  if (autoRotate_ && step > 0.0f) {
+    spinYaw_ = wrapPi(spinYaw_ + kAutoRotateSpeed * step);
+  }
+  cloudDrift_ = std::fmod(cloudDrift_ + 0.010f * step, kTwoPi);
+
+  const float camYaw = baseCamYaw_ + orbitYaw_;
+  const float camPitch = clampf(baseCamPitch_ + orbitPitch_, -kPitchLimit, kPitchLimit);
 
   overlayData_.autoRotate = autoRotate_;
   hud_.setData(overlayData_);
   if (hud_.tick(step)) {
     std::printf("earth: overlay off (auto close)\n");
   }
+
+  // Build the 3D scene first; projectLatLon() and projectStars() then reuse
+  // its cached view/projection matrices.
+  renderer_.beginFrame(spinYaw_, camYaw, camPitch, kDefaultDistance, toSunModel_,
+                       cloudDrift_);
   markerVisible_ = false;
   renderer_.projectLatLon(cityLat_, cityLon_, spinYaw_, camYaw, camPitch,
                           kDefaultDistance, markerX_, markerY_, markerVisible_);
-  renderer_.beginFrame(spinYaw_, camYaw, camPitch, kDefaultDistance, toSunModel_,
-                       cloudDrift_);
+  projectStars();
 }
 
 void EarthScene::drawMarker(shapoco::gfx2d::Graphics2D &g) const {
@@ -268,19 +327,30 @@ void EarthScene::draw(g2::Graphics2D &g, int y, int rows, int core) {
   g.setOpacity(255);
   g.setAntialias(false);
   g.fillRect(0, y, width_, rows, g2::makeColor(3, 7, 15, 255));
-  // Project the celestial sphere through the current satellite camera view.
-  const g3::mat4f &view = renderer_.viewMatrix();
-  const float focal = renderer_.focalPx();
-  const float cx = width_ * 0.5f, cy = height_ * 0.5f;
+  // Stars: positions/brightness were projected once per frame in update();
+  // each strip only draws the stars that fall into its own band (no writes
+  // outside the band, so both cores can run concurrently).
   for (int i = 0; i < kStarCount; ++i) {
+    const int16_t sx = starSX_[i];
+    if (sx < 0) continue;
+    const int16_t sy = starSY_[i];
+    if (sy < y || sy >= y + rows) continue;
     const Star &st = stars_[i];
-    const g3::vec3f v = view.transformDir(st.dir);
-    if (v.z > -0.10f) continue;  // behind the camera
-    const float inv = 1.0f / -v.z;
-    const int sx = static_cast<int>(std::lround(cx + focal * v.x * inv));
-    const int sy = static_cast<int>(std::lround(cy - focal * v.y * inv));
-    if (sx < 0 || sx >= width_ || sy < y || sy >= y + rows) continue;
-    g.fillRect(sx, sy, st.size, st.size, g2::makeColor(st.r, st.g, st.b, 255));
+    const uint8_t br = starBright_[i];
+    const int r = (st.r * br) >> 8;
+    const int gg = (st.g * br) >> 8;
+    const int b = (st.b * br) >> 8;
+    if (st.size >= 3 && sy - 1 >= y && sy + 1 < y + rows && sx >= 1 && sx + 1 < width_) {
+      // Bright star: dim 3x3 halo plus a hot white-ish core.
+      g.fillRect(sx - 1, sy - 1, 3, 3, g2::makeColor(r / 3, gg / 3, b / 3, 255));
+      g.fillRect(sx, sy, 1, 1,
+                 g2::makeColor(std::min(255, r + 110), std::min(255, gg + 110),
+                               std::min(255, b + 96), 255));
+    } else if (st.size >= 2 && sy + 1 < y + rows && sx + 1 < width_) {
+      g.fillRect(sx, sy, 2, 2, g2::makeColor(r, gg, b, 255));
+    } else {
+      g.fillRect(sx, sy, 1, 1, g2::makeColor(r, gg, b, 255));
+    }
   }
   renderer_.renderStrip(g, y, rows, core);
   drawMarker(g);

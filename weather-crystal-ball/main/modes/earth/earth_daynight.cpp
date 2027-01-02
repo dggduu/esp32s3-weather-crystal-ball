@@ -52,7 +52,10 @@ void cloudVertexShader(const g3::VertexShaderContext &ctx, const g3::VertexIn &i
   const float ndl = ndlAt(ctx, in);
   const float day = smoothstepf(kDayStart, kDayEnd, ndl);
   const float term = 1.0f - smoothstepf(0.05f, 0.55f, day);
-  const float k = 0.030f + 0.85f * day;
+  // Clouds are lit by the sun only: they fade out across the terminator and
+  // vanish on the night side (an ADD-blended layer cannot darken, so any
+  // constant floor would glow over the city lights).
+  const float k = 0.85f * day;
   const g3::vec3f tint = {1.0f, 0.985f - 0.035f * term, 0.955f - 0.095f * term};
   out.color = {k * tint.x, k * tint.y, k * tint.z};
 }

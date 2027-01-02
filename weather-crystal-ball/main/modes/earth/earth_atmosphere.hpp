@@ -19,6 +19,15 @@ struct AtmosphereHaloUniforms {
   float sunX = 0.0f, sunY = 0.0f;      // screen-space direction towards the sun
   float intensity = 1.0f;
   float pad = 0.0f;
+
+  // Fixed-point copies (Q8 pixels / Q12 factors) used by the RGB565 fast
+  // path in earth_atmosphere.cpp; filled together with the float fields.
+  int32_t cxQ8 = 0, cyQ8 = 0;
+  int32_t innerRQ8 = 256, outerRQ8 = 512;
+  uint32_t innerR2Q16 = 65536;
+  int32_t invRangeQ12 = 0;
+  int32_t sunXQ12 = 0, sunYQ12 = 0;
+  int32_t intensityQ12 = 4096;
 };
 
 // Uniforms of the surface veil pass (quad in front of the Earth). The shader
@@ -33,6 +42,13 @@ struct AtmosphereVeilUniforms {
   float sunX = 0.0f, sunY = 0.0f, sunZ = 0.0f;  // towards sun, view space
   float strength = 0.85f;          // limb haze strength
   float base = 0.13f;              // uniform veil over the day disc
+
+  // Fixed-point copies (Q14 factors) for the RGB565 fast path.
+  int32_t cxQ8 = 0, cyQ8 = 0;
+  int32_t invRadiusQ22 = 0;  // 1/radius in Q22: small value, needs headroom
+  int32_t sunXQ14 = 0, sunYQ14 = 0, sunZQ14 = 0;
+  int32_t strengthQ14 = 13924;     // 0.85 in Q14
+  int32_t baseQ14 = 2130;          // 0.13 in Q14
 };
 }  // namespace detail
 
@@ -68,6 +84,7 @@ class AtmosphereEffect {
   const g3::Material &veilMaterial() const { return veilMaterial_; }
   // Shared camera-facing quad (both passes use the same vertex buffer).
   const g3::Primitive &primitive() const { return primitive_; }
+  static constexpr float quadHalfSize() { return kQuadHalfSize; }
 
  private:
   static constexpr float kQuadHalfSize = 3.0f;  // world units, plane z = 0

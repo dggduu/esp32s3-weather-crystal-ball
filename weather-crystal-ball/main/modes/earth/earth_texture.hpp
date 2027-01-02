@@ -3,7 +3,7 @@
 
 // Loads the three earth layers from littlefs (/earth/*.tex) into PSRAM.
 // Files are 512x256 RGB565_SWAPPED, generated from the NASA / Solar System
-// Scope sources by earth-simulotr/tools/prepare_textures.py.
+// Scope sources by weather-crystal-ball/tools/prepare_earth_textures.py.
 #include <cstdint>
 
 #include "shapoco/gfx2d/surface.hpp"
@@ -12,8 +12,8 @@ namespace earth {
 
 class EarthTexture {
  public:
-  static constexpr int kWidth = 256;
-  static constexpr int kHeight = 128;
+  static constexpr int kWidth = 512;
+  static constexpr int kHeight = 256;
 
   bool load();
   const shapoco::gfx2d::Texture *dayTexture() const { return day_ ? &dayTex_ : nullptr; }

@@ -42,7 +42,7 @@ class EarthRenderer {
                      float &sx, float &sy, bool &visible) const;
   float globeScreenRadius(float cameraDistance) const;
   // View rotation of the last frame (for projecting background stars) and
-  // focal length in pixels.
+  // focal length in pixels. Both are valid after beginFrame().
   const g3::mat4f &viewMatrix() const { return view_; }
   float focalPx() const { return focalPx_; }
 
@@ -61,6 +61,7 @@ class EarthRenderer {
   g3::Graphics3D g3d_;
   g3::mat4f projection_{};
   g3::mat4f view_{};
+  g3::mat4f viewProj_{};  // projection_ * view_, cached by beginFrame()
   AtmosphereEffect atmosphere_;
   DayNightEffect effect_;
   g3::Stats stats_{};
